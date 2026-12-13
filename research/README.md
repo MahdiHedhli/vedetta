@@ -1,6 +1,6 @@
 # Vedetta Research Directory
 
-> Last updated: 2026-03-27
+> Last updated: 2026-12-12
 
 This directory contains research findings to guide Vedetta's next phase of development. Each document covers a key capability area with competitive analysis, implementation recommendations, and integration notes specific to Vedetta's architecture (Go backend, SQLite/ClickHouse storage, Fluent Bit collector, Raspberry Pi 4 target hardware).
 
@@ -17,6 +17,7 @@ This directory contains research findings to guide Vedetta's next phase of devel
 | `07-competitor-analysis.md` | Competitor and comparable tool analysis | — |
 | `08-device-fingerprint-database.md` | Building a local device fingerprint database | P1 |
 | `09-implementation-roadmap.md` | Prioritized implementation plan | — |
+| [deep-dive-ebpf-jev.md](deep-dive-ebpf-jev.md) | Evaluating local Linux process history alongside network alerts | Deferred research |
 
 ## How to Use
 
