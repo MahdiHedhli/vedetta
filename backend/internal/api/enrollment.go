@@ -23,8 +23,8 @@ type EnrollmentStore struct {
 	// redemptions remembers, for a consumed code, the raw token + sensor_id it minted
 	// (Issue #44). This makes first-sensor enrollment idempotent: if the sensor lost
 	// the registration response, retrying with the SAME code returns the SAME token
-	// instead of a permanent 401. Bound and expired via the code's TTL and a size cap
-	// so it cannot grow without limit.
+	// instead of a permanent 401. Expired after redemptionTTL and capped in size so
+	// it cannot grow without limit.
 	redemptions map[string]redemption
 	ttl         time.Duration
 	now         func() time.Time
@@ -52,12 +52,21 @@ type redemption struct {
 // are swept first; a fresh record still evicts when the cap is hit.
 const maxRedemptions = 1024
 
-// NewEnrollmentStore creates a store with a 15-minute code TTL.
+// enrollmentCodeTTL is how long a minted code can be redeemed, and redemptionTTL how
+// long a redeemed code can recover a lost response, counted from the redemption. A
+// (code, sensor_id) pair is therefore useful for at most 25 minutes from mint.
+const (
+	enrollmentCodeTTL = 15 * time.Minute
+	redemptionTTL     = 10 * time.Minute
+)
+
+// NewEnrollmentStore creates a store with a 15-minute code TTL and a 10-minute
+// recovery window after redemption.
 func NewEnrollmentStore() *EnrollmentStore {
 	return &EnrollmentStore{
 		codes:       make(map[string]codeRecord),
 		redemptions: make(map[string]redemption),
-		ttl:         15 * time.Minute,
+		ttl:         enrollmentCodeTTL,
 		now:         time.Now,
 	}
 }
@@ -90,8 +99,8 @@ func (s *EnrollmentStore) LookupRedemption(code, sensorID string) (rawToken, tok
 }
 
 // RecordRedemption remembers the token minted for a just-consumed code so a
-// retry from the same sensor can recover it. The memory expires with the code's
-// TTL. No-op for empty inputs.
+// retry from the same sensor can recover it. The memory lasts redemptionTTL; looking
+// it up does not extend it. No-op for empty inputs.
 func (s *EnrollmentStore) RecordRedemption(code, sensorID, rawToken, tokenID string) {
 	code = normalizeCode(code)
 	sensorID = strings.TrimSpace(sensorID)
@@ -106,7 +115,7 @@ func (s *EnrollmentStore) RecordRedemption(code, sensorID, rawToken, tokenID str
 		rawToken: rawToken,
 		tokenID:  tokenID,
 		sensorID: sensorID,
-		exp:      s.now().Add(s.ttl),
+		exp:      s.now().Add(redemptionTTL),
 	}
 }
 
@@ -259,6 +268,25 @@ func newEnrollmentCode() string {
 // read from the boot log and type into the setup wizard.
 func NewSetupCode() string {
 	return newEnrollmentCode()
+}
+
+// registrationRefusalHint has to cover every reason for a refusal, because naming the
+// actual one would tell an unauthenticated caller whether a guessable sensor_id exists.
+const registrationRefusalHint = "Core does not say which reason applies. " +
+	"To enroll a new sensor, present an unexpired enrollment code from an admin, or an admin token. " +
+	"To re-enroll a sensor Core already knows (lost or revoked token, or removed), present a reset code an admin minted for that sensor_id, or an admin token; a new-sensor code does not work. " +
+	"An enrolled sensor must present its current sensor token. " +
+	"Before setup is finished, present the setup code printed in Core's logs. " +
+	"Two devices with the same hostname, OS and architecture share one sensor_id: give one a different hostname."
+
+// writeRegistrationRefused is the only unauthenticated refusal handleSensorRegister
+// sends. Status and body are constant; put the reason in neither.
+func writeRegistrationRefused(w http.ResponseWriter) {
+	writeJSON(w, http.StatusUnauthorized, map[string]any{
+		"error": "sensor registration not authorized",
+		"code":  "enrollment_unauthorized",
+		"hint":  registrationRefusalHint,
+	})
 }
 
 // handleGenerateEnrollmentCode mints a short-lived, single-use sensor enrollment

@@ -21,6 +21,9 @@ Public-beta hardening. Highlights in flight:
 - A sensor can no longer elect itself primary while registering (#49): `is_primary` is
   honoured only with an admin token. The first sensor still becomes primary
   automatically; change it from the dashboard.
+- Sensor registration answers every unauthenticated refusal with one identical `401`
+  body, and a redeemed enrollment code can recover a lost response for 10 minutes
+  instead of 15 (#50).
 
 ### Fixed
 - Fresh databases now create the `suppression_rules` table (migration runner runs

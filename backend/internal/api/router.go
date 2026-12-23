@@ -1313,7 +1313,7 @@ func (s *Server) handleSensorRegister(w http.ResponseWriter, r *http.Request) {
 	// If that first response is lost, the code is spent and the token exists, so a
 	// normal retry lands in the "already enrolled" 401 branch below and the sensor is
 	// stranded forever. If the SAME code was already redeemed for THIS sensor_id and
-	// we still remember the minted token (within the code's TTL), return that same
+	// we still remember the minted token (redemptionTTL), return that same
 	// raw token now — before any of the state checks — so the sensor recovers without
 	// admin intervention. Bound to sensor_id, so a DIFFERENT caller replaying the code
 	// gets nothing (single-use preserved).
@@ -1380,7 +1380,7 @@ func (s *Server) handleSensorRegister(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if bearerErr != nil {
-		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": bearerErr.Error()})
+		writeRegistrationRefused(w)
 		return
 	}
 	if presentedToken != nil {
@@ -1414,6 +1414,14 @@ func (s *Server) handleSensorRegister(w http.ResponseWriter, r *http.Request) {
 	sensorExists, err := s.DB.SensorExists(body.SensorID)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "failed to check sensor identity state"})
+		return
+	}
+
+	// Needed only for a new identity, but read for every caller so that a refusal
+	// costs the same lookups whether or not the id is known.
+	hasAdmin, err := s.DB.HasActiveAdminToken()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "failed to check admin state"})
 		return
 	}
 
@@ -1463,9 +1471,7 @@ func (s *Server) handleSensorRegister(w http.ResponseWriter, r *http.Request) {
 			consumedEnrollCode = enrollCode
 			reactivationActor = "bound-reset-code"
 		default:
-			writeJSON(w, http.StatusUnauthorized, map[string]any{
-				"error": "sensor_id already exists (it may be actively enrolled, or have been revoked by an admin). A generic new-sensor code cannot claim or reactivate an existing sensor. Present its current sensor token, an admin token, or an admin-minted RESET code bound to this sensor_id (POST /api/v1/enrollment-codes with {\"sensor_id\":\"...\"}). Two devices sharing hostname/OS/arch also collide here — give one a distinct hostname.",
-			})
+			writeRegistrationRefused(w)
 			return
 		}
 	}
@@ -1476,11 +1482,6 @@ func (s *Server) handleSensorRegister(w http.ResponseWriter, r *http.Request) {
 	// token and push forged data (beta-gate B1a). During bootstrap (no admin yet)
 	// the first sensor may enroll with the one-time setup code.
 	if !sensorExists {
-		hasAdmin, aerr := s.DB.HasActiveAdminToken()
-		if aerr != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "failed to check admin state"})
-			return
-		}
 		switch {
 		case !hasAdmin:
 			// Bootstrap: no admin exists yet. A brand-new sensor may enroll ONLY with
@@ -1488,9 +1489,7 @@ func (s *Server) handleSensorRegister(w http.ResponseWriter, r *http.Request) {
 			// a persistent sensor bearer before setup completes (GHSA-6cmx). This is a
 			// non-consuming check; the code is consumed only by first-admin creation.
 			if !s.checkSetupCode(r.Header.Get("X-Vedetta-Setup-Code")) {
-				writeJSON(w, http.StatusUnauthorized, map[string]any{
-					"error": "sensor enrollment during setup requires the X-Vedetta-Setup-Code printed in Core's logs",
-				})
+				writeRegistrationRefused(w)
 				return
 			}
 		case !isAdmin:
@@ -1498,9 +1497,7 @@ func (s *Server) handleSensorRegister(w http.ResponseWriter, r *http.Request) {
 			// reset — no double-consume). A generic code, or a code bound to this new
 			// sensor_id, is accepted.
 			if s.Enroll == nil || !s.Enroll.ConsumeNewSensor(enrollCode, body.SensorID) {
-				writeJSON(w, http.StatusUnauthorized, map[string]any{
-					"error": "new sensor enrollment requires an admin token or a valid enrollment code (an admin can mint one via POST /api/v1/enrollment-codes)",
-				})
+				writeRegistrationRefused(w)
 				return
 			}
 			// Remember which code this enrollment consumed so, once the token is minted
@@ -1572,7 +1569,7 @@ func (s *Server) handleSensorRegister(w http.ResponseWriter, r *http.Request) {
 
 		// Issue #44: remember the (code -> raw token + sensor_id) so a sensor that
 		// loses THIS response can present the same code and get the same token back
-		// instead of a permanent 401. The memory expires with the code's TTL.
+		// instead of a permanent 401, for as long as redemptionTTL allows.
 		if consumedEnrollCode != "" && s.Enroll != nil {
 			s.Enroll.RecordRedemption(consumedEnrollCode, body.SensorID, rawToken, token.TokenID)
 		}

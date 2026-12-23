@@ -55,17 +55,33 @@ the current primary.
   ignored, the sensor logs one hint per process.
 - **Where:** `handleSensorRegister`, `sensor/internal/client/core.go`.
 
-## 3. Tighten enrollment recovery window + existence oracle — LOW / informational
+## 3. Tighten enrollment recovery window + uniform refusal — ADDRESSED (#50)
 
-1. Idempotent recovery (#44) lasts ~15 min *from redemption* and codes TTL ~15 min
-   *from mint*, so a redeemable `(code, sensor_id)` can be exposed ~30 min from
-   mint. Document precisely and/or shorten the redemption-memory TTL.
-2. The register endpoint returns distinct 401 bodies for existing vs. unknown
-   `sensor_id` (a rate-limited existence oracle). Consider a uniform 401 body.
+1. **Recovery window.** An enrollment code can be redeemed for 15 minutes from mint.
+   Once redeemed, the same `(code, sensor_id)` returns the same token for 10 minutes
+   (`redemptionTTL`, separate from the code lifetime), so a sensor that lost the
+   first response can recover (#44). A `(code, sensor_id)` pair is therefore useful
+   for at most 25 minutes from mint: 15 to redeem, plus 10 from the moment the token
+   is stored. Replaying does not extend the window, and a revoked token is never
+   replayed.
+2. **Uniform refusal.** Every unauthenticated refusal on `POST /sensor/register` is
+   the same `401` with the same body, whatever the reason: known or unknown id,
+   removed sensor, missing, wrong, expired or spent code, invalid bearer, or setup not
+   finished:
 
-- **Impact:** LOW / informational — neither grants access.
-- **Where:** `backend/internal/api/router.go` (redemption-replay branch),
-  `backend/internal/api/enrollment.go` (TTLs).
+   ```json
+   {"error":"sensor registration not authorized","code":"enrollment_unauthorized","hint":"…"}
+   ```
+
+   The hint is static text listing every remedy. The status stays `401`, which sensors
+   treat as final. Answers that differ (`403` for a token of another sensor, `409` for
+   a conflict) all require a valid credential.
+3. **Residual:** the refusals do the same database lookups for a known and an unknown
+   id; no attempt is made to equalize timing below that. The per-address limit of
+   5 registrations a minute applies to every request alike. Someone holding an unspent
+   enrollment code can still learn that an id is new, because the code then enrolls it.
+
+- **Where:** `backend/internal/api/enrollment.go` (TTLs), `handleSensorRegister`.
 
 ## 4. Return 500 (not 409) for genuine internal DB errors on register — cosmetic
 
