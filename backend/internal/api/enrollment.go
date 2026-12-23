@@ -2,6 +2,7 @@ package api
 
 import (
 	"crypto/rand"
+	"database/sql"
 	"encoding/base32"
 	"encoding/json"
 	"errors"
@@ -177,7 +178,8 @@ func (s *EnrollmentStore) generate(sensorID string) (string, time.Time) {
 // sensor_id. A generic code — or a reset code minted for exactly this sensor_id —
 // is accepted. Single-use: the code is spent only when accepted.
 func (s *EnrollmentStore) ConsumeNewSensor(code, sensorID string) bool {
-	return s.consume(code, sensorID, false)
+	_, ok := s.claim(code, sensorID, false)
+	return ok
 }
 
 // ConsumeReset validates and spends a code presented to RESET an EXISTING
@@ -185,7 +187,8 @@ func (s *EnrollmentStore) ConsumeNewSensor(code, sensorID string) bool {
 // accepted — a generic new-sensor code is refused, so holding a generic code can
 // never revoke or impersonate an existing (guessable) sensor_id. Single-use.
 func (s *EnrollmentStore) ConsumeReset(code, sensorID string) bool {
-	return s.consume(code, sensorID, true)
+	_, ok := s.claim(code, sensorID, true)
+	return ok
 }
 
 // BoundTo reports whether code is an unexpired reset code minted for exactly this
@@ -202,25 +205,49 @@ func (s *EnrollmentStore) BoundTo(code, sensorID string) bool {
 	return ok && rec.sensorID == sensorID && !s.now().After(rec.exp)
 }
 
-// consume is the shared validator. requireBound=true demands a reset code bound
+// codeClaim is proof of having spent a code. Only the caller that spent it holds one,
+// and it carries what restore needs to put the code back unchanged.
+type codeClaim struct {
+	code string
+	rec  codeRecord
+}
+
+// restore makes a spent code usable again, with its original expiry and binding,
+// after nothing was issued for it. claim removed the code from the store and handed
+// out exactly one codeClaim, so while a claim is outstanding nobody else can spend the
+// code. Call it at most once per claim, and never once a token was stored. An
+// expired code stays dead.
+func (s *EnrollmentStore) restore(claim codeClaim) {
+	if claim.code == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.now().After(claim.rec.exp) {
+		return
+	}
+	s.codes[claim.code] = claim.rec
+}
+
+// claim is the shared validator. requireBound=true demands a reset code bound
 // to sensorID; requireBound=false additionally accepts a generic code. A code is
 // deleted (spent) ONLY when accepted, so a wrong-type or wrong-sensor
 // presentation never burns a still-legitimate code.
-func (s *EnrollmentStore) consume(code, sensorID string, requireBound bool) bool {
+func (s *EnrollmentStore) claim(code, sensorID string, requireBound bool) (codeClaim, bool) {
 	code = normalizeCode(code)
 	sensorID = strings.TrimSpace(sensorID)
 	if code == "" || sensorID == "" {
-		return false
+		return codeClaim{}, false
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	rec, ok := s.codes[code]
 	if !ok {
-		return false
+		return codeClaim{}, false
 	}
 	if s.now().After(rec.exp) {
 		delete(s.codes, code) // spent or not, an expired code is dead — clear it
-		return false
+		return codeClaim{}, false
 	}
 	switch {
 	case rec.sensorID == sensorID:
@@ -231,10 +258,23 @@ func (s *EnrollmentStore) consume(code, sensorID string, requireBound bool) bool
 		// generic code presented for a reset, or a code bound to a DIFFERENT
 		// sensor: refuse WITHOUT spending it, so it remains usable for its
 		// intended purpose/sensor.
-		return false
+		return codeClaim{}, false
 	}
 	delete(s.codes, code) // single-use: spend only on success
-	return true
+	return codeClaim{code: code, rec: rec}, true
+}
+
+// returnUnusedCode gives back the code spent on a registration that then failed to
+// store tokenID. An error from the store does not by itself prove that nothing was
+// committed, so the code comes back only once Core has read that the token is absent.
+// If that cannot be established the code stays spent.
+func (s *Server) returnUnusedCode(claim codeClaim, tokenID string) {
+	if claim.code == "" || s.Enroll == nil {
+		return
+	}
+	if _, err := s.DB.GetTokenByID(tokenID); errors.Is(err, sql.ErrNoRows) {
+		s.Enroll.restore(claim)
+	}
 }
 
 func (s *EnrollmentStore) sweepLocked() {

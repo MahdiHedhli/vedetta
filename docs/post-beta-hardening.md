@@ -1,8 +1,8 @@
 # Post-Beta Hardening Backlog
 
 Non-blocking items surfaced by the public-beta security review (Sol **GO** on
-`89185fe`). None are beta-gating; none grant access or privilege escalation.
-Ready to file as GitHub issues.
+`89185fe`). None were beta-gating; none granted access or privilege escalation.
+All four are addressed. Each section records the behavior now in place.
 
 ---
 
@@ -74,8 +74,9 @@ the current primary.
    ```
 
    The hint is static text listing every remedy. The status stays `401`, which sensors
-   treat as final. Answers that differ (`403` for a token of another sensor, `409` for
-   a conflict) all require a valid credential.
+   treat as final. A malformed request or a non-canonical id gets a `400` instead,
+   which does not depend on what is stored. The other answers (`403` for a token of
+   another sensor, `409` for a conflict) require a valid credential.
 3. **Residual:** the refusals do the same database lookups for a known and an unknown
    id; no attempt is made to equalize timing below that. The per-address limit of
    5 registrations a minute applies to every request alike. Someone holding an unspent
@@ -83,14 +84,22 @@ the current primary.
 
 - **Where:** `backend/internal/api/enrollment.go` (TTLs), `handleSensorRegister`.
 
-## 4. Return 500 (not 409) for genuine internal DB errors on register — cosmetic
+## 4. Return 500 (not 409) for genuine internal DB errors on register — ADDRESSED (#51)
 
-The mint-block error `switch` maps any non-sentinel `ProvisionSensorToken` error to
-`409` ("retry"). A genuine internal DB error is therefore reported as retryable.
+Any error while storing the sensor token was mapped to `409` ("retry"), so an
+internal database failure looked like a conflict.
 
-- **Fix:** keep `409` only for `ErrSensorExists` / `ErrSensorNotFound` / true
-  UNIQUE conflicts; return `500` otherwise.
-- **Where:** `backend/internal/api/router.go` (mint block error `switch`).
+- **`409`** is now only for a real conflict: the identity already exists
+  (`ErrSensorExists`), it no longer exists to reset (`ErrSensorNotFound`), or SQLite
+  reports a unique or primary-key violation (`ErrSensorTokenConflict`).
+- **`500 {"error":"failed to provision sensor token"}`** is returned for everything
+  else. The database error is logged by Core and never sent to the caller.
+- **The code is given back.** When storing the token fails, the single-use code just
+  spent becomes usable again with its original expiry, so the operator need not mint
+  another. Only the request that spent the code can return it, and only after Core
+  has confirmed that no token was stored, so a code still never yields two sensors.
+- **Where:** `backend/internal/store/tokens.go`, `backend/internal/api/enrollment.go`,
+  `handleSensorRegister`.
 
 ---
 

@@ -1433,12 +1433,13 @@ func (s *Server) handleSensorRegister(w http.ResponseWriter, r *http.Request) {
 		logGrandfatheredSensorID(body.SensorID)
 	}
 
-	// consumedEnrollCode is the enrollment code (if any) this registration spends,
+	// spentCode is the enrollment code (if any) this registration spends. It is
 	// recorded after the token is minted so a lost-response retry is idempotent
-	// (Issue #44). resetExisting is set when we must revoke the sensor's current
-	// active token and mint a fresh one (admin reset, or a bound reset code) — the
-	// actual revoke+mint happens atomically in ProvisionSensorToken below.
-	consumedEnrollCode := ""
+	// (Issue #44), or given back when no token could be stored. resetExisting is set
+	// when we must revoke the sensor's current active token and mint a fresh one
+	// (admin reset, or a bound reset code) — the actual revoke+mint happens
+	// atomically in ProvisionSensorToken below.
+	var spentCode codeClaim
 	resetExisting := false
 	reactivationActor := ""
 
@@ -1458,21 +1459,25 @@ func (s *Server) handleSensorRegister(w http.ResponseWriter, r *http.Request) {
 		case presentedToken != nil:
 			// A valid (therefore active) matching sensor token: metadata refresh; keep
 			// the existing credential (no reissue).
-		case s.Enroll != nil && s.Enroll.ConsumeReset(enrollCode, body.SensorID):
+		default:
 			// RECOVERY / REACTIVATION (#44, B1a): a sensor whose local token was lost
 			// (`--reset`, a lost enrollment response, a Core restart, local corruption) OR
 			// whose token an admin revoked re-enrolls by presenting a fresh admin-minted
 			// RESET code BOUND to this exact sensor_id (POST /enrollment-codes with
 			// {"sensor_id":...}). A generic new-sensor code is REFUSED here, so possession
 			// of any enrollment code cannot revoke/impersonate a guessable sensor_id or
-			// resurrect a revoked one. Single-use: the code is spent by ConsumeReset.
+			// resurrect a revoked one. Single-use: claim spends the code.
+			claimed := false
+			if s.Enroll != nil {
+				spentCode, claimed = s.Enroll.claim(enrollCode, body.SensorID, true)
+			}
+			if !claimed {
+				writeRegistrationRefused(w)
+				return
+			}
 			log.Printf("Sensor %s reset via a bound enrollment code — revoking any old token, issuing a new one", body.SensorID)
 			resetExisting = true
-			consumedEnrollCode = enrollCode
 			reactivationActor = "bound-reset-code"
-		default:
-			writeRegistrationRefused(w)
-			return
 		}
 	}
 
@@ -1496,13 +1501,14 @@ func (s *Server) handleSensorRegister(w http.ResponseWriter, r *http.Request) {
 			// Brand-new identity (sensorExists is false here, so this never runs for a
 			// reset — no double-consume). A generic code, or a code bound to this new
 			// sensor_id, is accepted.
-			if s.Enroll == nil || !s.Enroll.ConsumeNewSensor(enrollCode, body.SensorID) {
+			claimed := false
+			if s.Enroll != nil {
+				spentCode, claimed = s.Enroll.claim(enrollCode, body.SensorID, false)
+			}
+			if !claimed {
 				writeRegistrationRefused(w)
 				return
 			}
-			// Remember which code this enrollment consumed so, once the token is minted
-			// below, a lost-response retry is idempotent (Issue #44).
-			consumedEnrollCode = enrollCode
 		}
 	}
 
@@ -1535,6 +1541,9 @@ func (s *Server) handleSensorRegister(w http.ResponseWriter, r *http.Request) {
 	if !sensorExists || resetExisting {
 		rawToken, token, err := auth.GenerateToken(auth.ScopeSensor, body.SensorID, "auto-generated-registration")
 		if err != nil {
+			if s.Enroll != nil {
+				s.Enroll.restore(spentCode) // nothing was issued
+			}
 			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "failed to generate sensor auth token"})
 			return
 		}
@@ -1544,6 +1553,7 @@ func (s *Server) handleSensorRegister(w http.ResponseWriter, r *http.Request) {
 		// the same sensor_id leaves only ONE active token (beta-gate B1a).
 		if err := s.DB.ProvisionSensorTokenWithActor(sensor, token, resetExisting, reactivationActor); err != nil {
 			log.Printf("Sensor %s token provisioning failed: %v", body.SensorID, err)
+			s.returnUnusedCode(spentCode, token.TokenID)
 			switch {
 			case errors.Is(err, store.ErrSensorExists):
 				// A concurrent request created this identity between our check and the tx.
@@ -1554,10 +1564,13 @@ func (s *Server) handleSensorRegister(w http.ResponseWriter, r *http.Request) {
 				writeJSON(w, http.StatusConflict, map[string]any{
 					"error": "sensor_id no longer exists to reset; retry as a new enrollment",
 				})
-			default:
+			case errors.Is(err, store.ErrSensorTokenConflict):
 				writeJSON(w, http.StatusConflict, map[string]any{
 					"error": "could not provision sensor token; a concurrent registration for this sensor_id may be in progress — retry",
 				})
+			default:
+				// An internal failure, not a conflict. The detail is in the log above.
+				writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "failed to provision sensor token"})
 			}
 			return
 		}
@@ -1570,8 +1583,8 @@ func (s *Server) handleSensorRegister(w http.ResponseWriter, r *http.Request) {
 		// Issue #44: remember the (code -> raw token + sensor_id) so a sensor that
 		// loses THIS response can present the same code and get the same token back
 		// instead of a permanent 401, for as long as redemptionTTL allows.
-		if consumedEnrollCode != "" && s.Enroll != nil {
-			s.Enroll.RecordRedemption(consumedEnrollCode, body.SensorID, rawToken, token.TokenID)
+		if spentCode.code != "" && s.Enroll != nil {
+			s.Enroll.RecordRedemption(spentCode.code, body.SensorID, rawToken, token.TokenID)
 		}
 	} else if err := s.DB.RefreshSensorWithActiveToken(sensor, presentedToken.TokenID); err != nil {
 		// Metadata refresh only (matching sensor token, no reissue).

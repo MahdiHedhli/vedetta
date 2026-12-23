@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	sqlite3 "github.com/mattn/go-sqlite3"
 	"github.com/vedetta-network/vedetta/backend/internal/auth"
 	"github.com/vedetta-network/vedetta/backend/internal/models"
 )
@@ -249,6 +250,23 @@ var ErrSensorExists = errors.New("sensor identity already exists")
 // sensor_id identity does not exist. There is nothing to reset/reactivate.
 var ErrSensorNotFound = errors.New("sensor identity does not exist")
 
+// ErrSensorTokenConflict is returned by ProvisionSensorToken when the sensor row or
+// token collides with one already stored, including a second active token for the
+// same sensor. Every other database error is returned as it is, so a caller can tell
+// a conflict from an internal failure.
+var ErrSensorTokenConflict = errors.New("sensor token conflicts with an existing one")
+
+// provisionWriteError wraps a failed provisioning write, marking it as
+// ErrSensorTokenConflict only when SQLite reports a unique or primary-key violation.
+func provisionWriteError(action string, err error) error {
+	var sqliteErr sqlite3.Error
+	if errors.As(err, &sqliteErr) &&
+		(sqliteErr.ExtendedCode == sqlite3.ErrConstraintUnique || sqliteErr.ExtendedCode == sqlite3.ErrConstraintPrimaryKey) {
+		return fmt.Errorf("%s: %w: %w", action, ErrSensorTokenConflict, err)
+	}
+	return fmt.Errorf("%s: %w", action, err)
+}
+
 // ProvisionSensorToken atomically issues a sensor's single active bearer token.
 // In ONE transaction it enforces the new-vs-reset precondition on the sensor
 // IDENTITY (row existence) and installs exactly one active token:
@@ -326,7 +344,7 @@ func (db *DB) ProvisionSensorTokenWithActor(sensor models.Sensor, token auth.Tok
 	// upsert only on reset; a NEW enrollment uses a plain INSERT so a racing
 	// creation of the same identity conflicts instead of silently overwriting it.
 	if err := registerSensorOn(tx, sensor, isReset, isReset); err != nil {
-		return fmt.Errorf("write sensor row: %w", err)
+		return provisionWriteError("write sensor row", err)
 	}
 
 	var sensorID any
@@ -337,7 +355,7 @@ func (db *DB) ProvisionSensorTokenWithActor(sensor models.Sensor, token auth.Tok
 		INSERT INTO api_tokens (token_id, token_hash, scope, sensor_id, label, created_at, last_used, revoked)
 		VALUES (?, ?, ?, ?, ?, ?, ?, 0)
 	`, token.TokenID, token.TokenHash, token.Scope, sensorID, token.Label, token.CreatedAt, token.LastUsed); err != nil {
-		return fmt.Errorf("insert sensor token (another active token may already exist for this sensor): %w", err)
+		return provisionWriteError("insert sensor token", err)
 	}
 	if wasRemoved {
 		if strings.TrimSpace(actor) == "" {

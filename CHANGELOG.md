@@ -32,6 +32,8 @@ Public-beta hardening. Highlights in flight:
   retries registration.
 - The UniFi collector's syslog parser again accepts CEF and single-digit-day
   lines; the collector's ingest credential is provisioned from a shared secret.
+- An internal database error during sensor registration is reported as `500`, not as a
+  retryable `409`, and no longer uses up the enrollment code (#51).
 
 ### Changed
 - The default `docker compose up` stack is Core + collector + frontend + telemetry
