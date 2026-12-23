@@ -1,0 +1,34 @@
+name: Collector smoke
+
+# Builds the collector image and runs it end to end against a stub Core, so a Fluent
+# Bit image update or a config change is tested in the container and not only in the
+# Lua and regex suites that ci.yml runs. See collector/test/smoke/README.md.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "collector/**"
+      - "specs/001-unifi-log-ingestion/corpus/**"
+      - ".github/workflows/collector-smoke.yml"
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: collector-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    name: collector smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Run the collector image against a stub Core
+        run: python3 collector/test/smoke/smoke_test.py
