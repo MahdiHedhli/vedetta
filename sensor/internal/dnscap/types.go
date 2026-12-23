@@ -17,7 +17,11 @@ type Query struct {
 	Blocked       bool
 	Source        string   // e.g., "passive_capture", "etw_dns_client"
 	Answers       []string // resolved destinations from answer records (populated for responses)
-	Process       string   // originating process (populated by host-local sensor modes)
+	// AnswerRecords holds typed records (TTL, service bindings, CAA) that the legacy
+	// Answers list cannot express. AnswersTruncated is set when either list is partial.
+	AnswerRecords    []AnswerRecord
+	AnswersTruncated bool
+	Process          string // originating process (populated by host-local sensor modes)
 }
 
 // Config contains settings for DNS capture. Not every field applies to every

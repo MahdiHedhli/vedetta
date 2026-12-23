@@ -19,6 +19,9 @@ func TestDNSTypeName(t *testing.T) {
 		"255": "ANY",
 		"":    "",
 		"999": "TYPE999",
+		"13":  "HINFO",
+		"64":  "SVCB",
+		"257": "CAA",
 		" 1 ": "A",
 	}
 	for in, want := range cases {

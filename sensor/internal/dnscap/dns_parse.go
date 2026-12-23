@@ -4,8 +4,8 @@ import "strings"
 
 // dnsTypeName converts a numeric DNS QTYPE (as the Windows DNS-Client ETW event
 // carries it, e.g. "1") to its mnemonic ("A"); unknown types pass through as
-// "TYPE<n>". Shared (untagged) so it is unit-testable on any platform even though
-// only the Windows capture backend uses it today.
+// "TYPE<n>". The Windows capture backend uses it directly; the pcap backend uses it for
+// types that gopacket has no name for.
 func dnsTypeName(code string) string {
 	switch strings.TrimSpace(code) {
 	case "1":
@@ -18,6 +18,8 @@ func dnsTypeName(code string) string {
 		return "SOA"
 	case "12":
 		return "PTR"
+	case "13":
+		return "HINFO"
 	case "15":
 		return "MX"
 	case "16":
@@ -32,6 +34,8 @@ func dnsTypeName(code string) string {
 		return "HTTPS"
 	case "255":
 		return "ANY"
+	case "257":
+		return "CAA"
 	case "":
 		return ""
 	default:

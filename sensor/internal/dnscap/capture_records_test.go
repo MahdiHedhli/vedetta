@@ -1,0 +1,195 @@
+//go:build !windows
+
+package dnscap
+
+import (
+	"net"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/google/gopacket"
+	"github.com/google/gopacket/layers"
+)
+
+func parseWire(t *testing.T, response bool, qname string, qtype uint16, answers, additionals []wireRecord) *Query {
+	t.Helper()
+	frame := wireFrame(t, response, wireMessage(response, qname, qtype, answers, additionals))
+	query := (&Capturer{}).parsePacket(gopacket.NewPacket(frame, layers.LayerTypeEthernet, gopacket.Default))
+	if query == nil {
+		t.Fatal("packet was not parsed as DNS")
+	}
+	return query
+}
+
+func ipv4(t testing.TB, value string) []byte {
+	t.Helper()
+	ip := net.ParseIP(value).To4()
+	if ip == nil {
+		t.Fatalf("invalid IPv4 fixture %q", value)
+	}
+	return ip
+}
+
+func ipv6(t testing.TB, value string) []byte {
+	t.Helper()
+	ip := net.ParseIP(value).To16()
+	if ip == nil {
+		t.Fatalf("invalid IPv6 fixture %q", value)
+	}
+	return ip
+}
+
+func TestParsePacketNamesHTTPSQueryType(t *testing.T) {
+	for qtype, want := range map[uint16]string{
+		1: "A", 13: "HINFO", 64: "SVCB", 65: "HTTPS", 257: "CAA", 255: "ANY", 43: "TYPE43",
+	} {
+		if got := parseWire(t, false, "portal.example", qtype, nil, nil).QueryType; got != want {
+			t.Errorf("query type %d = %q, want %q", qtype, got, want)
+		}
+	}
+}
+
+func TestParsePacketDecodesHTTPSHintsAndBoundsAnswers(t *testing.T) {
+	https := wireSVCB(1, ".",
+		wireParam(1, wireALPN("h2", "h3")),
+		wireParam(3, []byte{0x20, 0xfb}),
+		wireParam(4, append(ipv4(t, "192.0.2.1"), ipv4(t, "192.0.2.2")...)),
+		wireParam(5, []byte{0, 4, 1, 2, 3, 4}),
+		wireParam(6, ipv6(t, "2001:db8::1")),
+	)
+	query := parseWire(t, true, "portal.example", 65, []wireRecord{{"portal.example", 65, 300, https}}, nil)
+	want := []AnswerRecord{{Type: "HTTPS", TTL: 300,
+		Data: "1 . alpn=h2,h3 port=8443 ipv4hint=192.0.2.1,192.0.2.2 ech ipv6hint=2001:db8::1"}}
+	if !reflect.DeepEqual(query.AnswerRecords, want) || query.AnswersTruncated {
+		t.Fatalf("records = %+v truncated=%v, want %+v", query.AnswerRecords, query.AnswersTruncated, want)
+	}
+
+	many := make([]wireRecord, 300)
+	for i := range many {
+		many[i] = wireRecord{"portal.example", 1, 60, []byte{198, 51, 100, byte(i)}}
+	}
+	query = parseWire(t, true, "portal.example", 1, many, nil)
+	if len(query.Answers) != 32 || query.Answers[0] != "198.51.100.0" {
+		t.Fatalf("answers = %d entries, first %q; want 32 in wire order", len(query.Answers), query.Answers[0])
+	}
+	if len(query.AnswerRecords) != 16 || !query.AnswersTruncated {
+		t.Fatalf("records = %d truncated=%v, want 16 and flagged", len(query.AnswerRecords), query.AnswersTruncated)
+	}
+}
+
+// Core projects the first legacy answer into the event's resolved address, which is
+// the input to its resolution-history and resolver checks. A service binding is a
+// connection hint, not an address answer, so it must never be that first entry.
+func TestServiceBindingValuesNeverLeadLegacyAnswers(t *testing.T) {
+	https := wireSVCB(1, "edge.example", wireParam(4, ipv4(t, "192.0.2.7")))
+	record := wireRecord{"portal.example", 65, 300, https}
+
+	query := parseWire(t, true, "portal.example", 65, []wireRecord{record}, nil)
+	if len(query.Answers) != 0 || len(query.AnswerRecords) != 1 {
+		t.Fatalf("service-only response: answers=%v records=%+v", query.Answers, query.AnswerRecords)
+	}
+
+	alias := wireRecord{"www.example", 5, 300, wireName("portal.example")}
+	for _, order := range [][]wireRecord{{alias, record}, {record, alias}} {
+		query = parseWire(t, true, "www.example", 65, order, nil)
+		if want := []string{"portal.example", "edge.example", "192.0.2.7"}; !reflect.DeepEqual(query.Answers, want) {
+			t.Fatalf("answers = %v, want %v", query.Answers, want)
+		}
+	}
+}
+
+func TestParsePacketKeepsOnlyServiceRelatedAdditionals(t *testing.T) {
+	address := wireRecord{"portal.example", 1, 60, ipv4(t, "192.0.2.10")}
+	unrelated := wireRecord{"ns1.example", 1, 60, ipv4(t, "192.0.2.53")}
+	query := parseWire(t, true, "portal.example", 1, []wireRecord{address}, []wireRecord{unrelated})
+	if !reflect.DeepEqual(query.Answers, []string{"192.0.2.10"}) || len(query.AnswerRecords) != 1 {
+		t.Fatalf("unrelated additional leaked: answers=%v records=%+v", query.Answers, query.AnswerRecords)
+	}
+
+	https := wireRecord{"portal.example", 65, 300, wireSVCB(1, "Edge.example")}
+	related := wireRecord{"edge.example", 28, 60, ipv6(t, "2001:db8::10")}
+	query = parseWire(t, true, "portal.example", 65, []wireRecord{https}, []wireRecord{unrelated, related})
+	want := []AnswerRecord{
+		{Type: "HTTPS", TTL: 300, Data: "1 Edge.example"},
+		{Type: "AAAA", TTL: 60, Data: "2001:db8::10"},
+	}
+	if !reflect.DeepEqual(query.AnswerRecords, want) {
+		t.Fatalf("records = %+v, want %+v", query.AnswerRecords, want)
+	}
+}
+
+func TestParsePacketDecodesCommonRecordTypes(t *testing.T) {
+	srv := append([]byte{0, 1, 0, 2, 0x01, 0xbb}, wireName("svc.example")...)
+	answers := []wireRecord{
+		{"portal.example", 5, 1, wireName("edge.example")},
+		{"portal.example", 2, 2, wireName("ns1.example")},
+		{"portal.example", 15, 3, append([]byte{0, 10}, wireName("mail.example")...)},
+		{"portal.example", 33, 4, srv},
+		{"portal.example", 16, 5, []byte("\x05hello")},
+		{"portal.example", 13, 6, []byte("\x07RFC8482\x00")},
+		{"portal.example", 257, 7, wireCAA(128, "issue", "ca.example; policy=ev")},
+		{"portal.example", 1, 8, ipv4(t, "0.0.0.0")},
+	}
+	query := parseWire(t, true, "portal.example", 255, answers, nil)
+	want := []AnswerRecord{
+		{"CNAME", 1, "edge.example"},
+		{"NS", 2, "ns1.example"},
+		{"MX", 3, "10 mail.example"},
+		{"SRV", 4, "1 2 443 svc.example"},
+		{"TXT", 5, "length=6"},
+		{"HINFO", 6, `"RFC8482" ""`},
+		{"CAA", 7, `128 issue "ca.example; policy=ev"`},
+		{"A", 8, "0.0.0.0"},
+	}
+	if !reflect.DeepEqual(query.AnswerRecords, want) {
+		t.Fatalf("records = %+v\nwant      %+v", query.AnswerRecords, want)
+	}
+	// Legacy projection: names and usable addresses only, exactly as before.
+	if legacy := []string{"edge.example", "ns1.example", "mail.example", "svc.example"}; !reflect.DeepEqual(query.Answers, legacy) {
+		t.Fatalf("answers = %v, want %v", query.Answers, legacy)
+	}
+}
+
+func TestParsePacketEscapesUnprintableAnswerNames(t *testing.T) {
+	query := parseWire(t, true, "portal.example", 5,
+		[]wireRecord{{"portal.example", 5, 1, wireName("a\x1b[31m\xff.example")}}, nil)
+	const want = `a\027[31m\255.example`
+	if len(query.Answers) != 1 || query.Answers[0] != want || query.AnswerRecords[0].Data != want {
+		t.Fatalf("answers=%q records=%+v, want %q", query.Answers, query.AnswerRecords, want)
+	}
+}
+
+func TestParsePacketSkipsMalformedRecordsAndKeepsOthers(t *testing.T) {
+	answers := []wireRecord{
+		{"portal.example", 65, 1, []byte{0}},                      // short priority
+		{"portal.example", 257, 1, []byte{0, 9, 'i'}},             // tag overruns rdata
+		{"portal.example", 1, 1, []byte{192, 0, 2}},               // short address
+		{"portal.example", 28, 1, []byte{0x20, 0x01, 0x0d, 0xb8}}, // short address
+		{"portal.example", 1, 9, ipv4(t, "192.0.2.10")},
+	}
+	query := parseWire(t, true, "portal.example", 1, answers, nil)
+	if !reflect.DeepEqual(query.Answers, []string{"192.0.2.10"}) ||
+		!reflect.DeepEqual(query.AnswerRecords, []AnswerRecord{{"A", 9, "192.0.2.10"}}) {
+		t.Fatalf("answers=%v records=%+v", query.Answers, query.AnswerRecords)
+	}
+}
+
+func TestParsePacketRejectsOversizedQuestionName(t *testing.T) {
+	// Compression lets one encoded name expand past the protocol limit.
+	label := strings.Repeat("a", 63)
+	long := strings.Join([]string{label, label, label, label[:50]}, ".")
+	payload := wireMessage(false, "x.example", 1, nil, nil)
+	// Question: one more label, then a pointer to the long name stored after it.
+	question := append([]byte{63}, label...)
+	question = append(question, 0xc0, byte(12+len(question)+2+4))
+	question = append(question, 0, 1, 0, 1)
+	payload = append(append(payload[:12:12], question...), wireName(long)...)
+	packet := gopacket.NewPacket(wireFrame(t, false, payload), layers.LayerTypeEthernet, gopacket.Default)
+	if packet.Layer(layers.LayerTypeDNS) == nil {
+		t.Fatal("fixture did not decode as DNS")
+	}
+	if query := (&Capturer{}).parsePacket(packet); query != nil {
+		t.Fatalf("question name of %d bytes was accepted", len(query.Domain))
+	}
+}

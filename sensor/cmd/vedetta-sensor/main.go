@@ -1461,6 +1461,7 @@ func capturedDNSQuery(q dnscap.Query) dnscap.DNSQuery {
 		ClientIP: q.ClientIP, ServerIP: q.ServerIP, Direction: normalizedDNSDirection(q.Direction),
 		RCode: strings.TrimSpace(q.RCode), Blocked: q.Blocked, Source: q.Source,
 		Answers: append([]string(nil), q.Answers...), Process: q.Process,
+		AnswerRecords: append([]dnscap.AnswerRecord(nil), q.AnswerRecords...), AnswersTruncated: q.AnswersTruncated,
 	}
 }
 

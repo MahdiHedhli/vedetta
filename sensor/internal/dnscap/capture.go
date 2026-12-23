@@ -5,7 +5,6 @@ package dnscap
 import (
 	"fmt"
 	"log"
-	"strings"
 	"sync"
 	"time"
 
@@ -242,12 +241,15 @@ func (c *Capturer) parsePacket(packet gopacket.Packet) *Query {
 
 	// Extract first question
 	q := dns.Questions[0]
+	if len(q.Name) > maxDNSNameBytes {
+		return nil // not a legal DNS name; treat it like any other malformed packet
+	}
 	domain := string(q.Name)
 	if domain != "" && domain[len(domain)-1] == '.' {
 		domain = domain[:len(domain)-1] // Remove trailing dot
 	}
 
-	queryType := layers.DNSType(q.Type).String()
+	queryType := wireDNSTypeName(q.Type)
 
 	query := &Query{
 		ObservationID: NewObservationID(),
@@ -266,18 +268,11 @@ func (c *Capturer) parsePacket(packet gopacket.Packet) *Query {
 		query.ClientIP = dstIP
 		query.ServerIP = srcIP // the resolver that answered
 		// Collect answer targets for actionability. The record owner (Name) is
-		// usually the queried domain; CNAME's actual target lives in RDATA/CNAME.
-		for _, ans := range dns.Answers {
-			if target := dnsAnswerTarget(ans); target != "" {
-				query.Answers = append(query.Answers, target)
-			}
-		}
-		// Also additionals sometimes carry useful info
-		for _, ans := range dns.Additionals {
-			if target := dnsAnswerTarget(ans); target != "" {
-				query.Answers = append(query.Answers, target)
-			}
-		}
+		// usually the queried domain; CNAME's actual target lives in its rdata.
+		collected := collectDNSAnswers(dns)
+		query.Answers = collected.answers
+		query.AnswerRecords = collected.records
+		query.AnswersTruncated = collected.truncated
 	} else {
 		query.Direction = "query"
 		// Query packet: client is source
@@ -287,29 +282,6 @@ func (c *Capturer) parsePacket(packet gopacket.Packet) *Query {
 	}
 
 	return query
-}
-
-func dnsAnswerTarget(answer layers.DNSResourceRecord) string {
-	trimName := func(raw []byte) string {
-		return strings.TrimSuffix(strings.TrimSpace(string(raw)), ".")
-	}
-	switch answer.Type {
-	case layers.DNSTypeA, layers.DNSTypeAAAA:
-		if answer.IP != nil && !answer.IP.IsUnspecified() {
-			return answer.IP.String()
-		}
-	case layers.DNSTypeCNAME:
-		return trimName(answer.CNAME)
-	case layers.DNSTypeNS:
-		return trimName(answer.NS)
-	case layers.DNSTypePTR:
-		return trimName(answer.PTR)
-	case layers.DNSTypeMX:
-		return trimName(answer.MX.Name)
-	case layers.DNSTypeSRV:
-		return trimName(answer.SRV.Name)
-	}
-	return ""
 }
 
 // sendBatch calls the callback for each query in the batch.

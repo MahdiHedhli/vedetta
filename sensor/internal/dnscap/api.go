@@ -6,6 +6,14 @@ type DNSPushRequest struct {
 	Queries  []DNSQuery `json:"queries"`
 }
 
+// AnswerRecord is one decoded resource record from a response. Data is printable
+// ASCII presentation text: unprintable wire bytes are escaped as \DDD.
+type AnswerRecord struct {
+	Type string `json:"type"`
+	TTL  uint32 `json:"ttl"`
+	Data string `json:"data"`
+}
+
 // DNSQuery represents a DNS query being pushed from sensor to core.
 type DNSQuery struct {
 	ObservationID string   `json:"observation_id,omitempty"` // opaque occurrence boundary, retained across retries
@@ -20,7 +28,10 @@ type DNSQuery struct {
 	Blocked       bool     `json:"blocked"`
 	Source        string   `json:"source"`            // "passive_capture", "embedded_resolver", etc.
 	Answers       []string `json:"answers,omitempty"` // resolved IPs or names from answers (for actionability / destination info)
-	Process       string   `json:"process,omitempty"` // originating process hint (empty for network capture; populated by host-local sensor modes)
+	// AnswerRecords and AnswersTruncated are optional context that older Cores ignore.
+	AnswerRecords    []AnswerRecord `json:"answer_records,omitempty"`
+	AnswersTruncated bool           `json:"answers_truncated,omitempty"` // an answer or part of one was omitted
+	Process          string         `json:"process,omitempty"`           // originating process hint (empty for network capture; populated by host-local sensor modes)
 }
 
 // DNSPushResponse is the response from POST /api/v1/sensor/dns

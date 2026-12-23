@@ -5,6 +5,31 @@ device discovery + DNS signals to Vedetta Core. It runs directly on the host OS 
 a container) because L2 visibility requires the host network stack. See
 [docs/sensor-architecture.md](../docs/sensor-architecture.md) for the full architecture.
 
+## DNS record coverage
+
+The libpcap capture path names every query type (`TYPE<n>` when it has no mnemonic) and
+sends typed `answer_records` (`type`, `ttl`, `data`) beside the legacy `answers` list:
+
+| Type | `data` |
+|------|--------|
+| A, AAAA, CNAME, NS, PTR, MX, SRV | address or name, with preference/priority fields |
+| SVCB, HTTPS | priority, target, `alpn`, `port`, `ipv4hint`, `ipv6hint`; `ech` marks presence only |
+| CAA | flags, tag, quoted value |
+| HINFO | quoted CPU and OS strings |
+| TXT | rdata length only; the text is never sent |
+
+`data` is printable ASCII: other bytes are escaped as `\DDD`. A response reports at most
+16 records of 255 bytes and 32 legacy answers; `answers_truncated` marks anything omitted.
+Malformed records are skipped. Additional-section records are ignored unless they
+complete a service binding.
+
+SVCB/HTTPS targets and address hints join `answers` only after an ordinary answer and are
+otherwise reported in `answer_records` alone. Core treats the first answer as the resolved
+address, and a connection hint is not one.
+
+Limits: the Windows ETW path reports the same query-type names but no `answer_records`,
+and DNS over TCP is not decoded.
+
 ## Unprivileged ARP-cache discovery
 
 The sensor learns IP↔MAC bindings by reading the operating system's own neighbor (ARP)
