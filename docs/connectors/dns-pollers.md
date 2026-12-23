@@ -70,6 +70,68 @@ entire pre-Vedetta history. A missing or non-advancing cursor is still a visible
 error, and every page is byte-bounded and rejected if the server returns more rows than
 requested.
 
+A row that cannot be read, or has no time, client, or name, is skipped and counted in the
+activity log; the other rows on its page are still collected. If no row in a batch is
+usable, the source is marked unhealthy and the watermark stays where it was.
+
+### Answers
+
+`dns_answers` holds up to 32 answer values as AdGuard Home reports them.
+`dns_answer_records` holds the type, TTL, and printable text (at most 255 bytes) of up to
+16 of them, in the same shape as the sensor's records. TXT records are stored there as
+`length=N` only. `dns_answers_truncated` is set when anything was left out or cut. HTTPS
+and SVCB data uses AdGuard Home's text form, which quotes parameter values
+(`1 . alpn="h2,h3"`); the sensor writes them without quotes.
+
+### Restarts
+
+The watermark and cursors are kept in memory. After a Core restart:
+
+- The first poll collects the newest 1,000 rows, and current collection continues from
+  there.
+- Each poll then also re-reads one older batch of up to 1,000 rows, for up to 10 batches,
+  until it reaches the oldest AdGuard event Core has stored or the end of the retained log.
+  Rows already stored are recognised by ID and not added again.
+- If the limit is reached while a batch still held unseen rows, the activity log reports a
+  coverage gap. With the defaults, that means more than about 11,000 queries were logged
+  while Core was stopped.
+
+If AdGuard Home's own log is emptied and its clock comes back earlier than the last
+collected query, Core reports this and starts again from the newest rows.
+
+Known limits: AdGuard Home's cursor is a timestamp, so rows that share the exact
+nanosecond of the last row on a page are not returned on the next page. Rows dated more
+than one hour ahead of Core are collected but never move the watermark, so an appliance
+whose clock is that far ahead is read from its newest rows on every poll.
+
+### Tested Versions
+
+"Synthetic" means that the response shape was read from the AdGuard Home source at that
+tag and reproduced with invented rows. No version has been tested against a running
+AdGuard Home yet.
+
+| AdGuard Home | Query-log response | How it was tested |
+| --- | --- | --- |
+| 0.107.80 | Baseline, includes the deprecated `rule` and `filterId` | Synthetic |
+| 1.0.1, 1.0.2, 1.0.3 | Same, without `rule` and `filterId`; use `rules` | Synthetic; the query-log source is identical in all three |
+| Other 0.107.x | The source at 0.107.0 and 0.107.40 returns the fields that Core reads in the same form | Source reading only |
+
+All of these tags accept HTTP Basic authentication for the query log. The
+`response_status` parameter that Core sends is no longer documented in 1.0, but the
+1.0.1 to 1.0.3 source still accepts it. Event IDs do not depend on `rule`, `filterId`, or
+the client's display name, so upgrading AdGuard Home from 0.107 or renaming a device does
+not store retained rows twice.
+
+To test against your own installation, run this from `backend/`. It only reads the query
+log and prints counts, not rows, addresses, or credentials:
+
+```bash
+read -rs VEDETTA_ADGUARD_LIVE_PASS && export VEDETTA_ADGUARD_LIVE_PASS
+VEDETTA_ADGUARD_LIVE_URL=http://adguard-home:3000 \
+VEDETTA_ADGUARD_LIVE_USER=vedetta-readonly \
+  go test ./internal/dnspoller -run TestAdGuardLive -count=1 -v
+```
+
 ## Verify Collection
 
 After recreating the backend, inspect its logs for `Pi-hole poller registered` or
