@@ -57,6 +57,23 @@ local function enc(v)
     end
 end
 
+-- Lua 5.1 and LuaJIT, which Fluent Bit embeds, print the number 0.0 as "0". Drop
+-- such a fraction outside string literals, so that numbers are compared by value.
+local function same_numbers(line)
+    local out, i = {}, 1
+    while i <= #line do
+        local first = line:find('"', i, true) or #line + 1
+        out[#out + 1] = (line:sub(i, first - 1):gsub("(%d)%.0+([,}%]])", "%1%2"))
+        local last = first + 1
+        while last <= #line and line:sub(last, last) ~= '"' do
+            last = last + (line:sub(last, last) == "\\" and 2 or 1)
+        end
+        out[#out + 1] = line:sub(first, last)
+        i = last + 1
+    end
+    return table.concat(out)
+end
+
 local pass, fail = 0, 0
 local function ok(name) pass = pass + 1; print("  PASS " .. name) end
 local function bad(name, detail)
@@ -85,7 +102,10 @@ end
 
 -- ---- golden comparison per corpus file ----
 local UPDATE = os.getenv("UPDATE") == "1"
+-- Two empty files are equal and prove nothing. Every input must have lines, and
+-- only the noise corpus may expect no events.
 local cases = { "cef", "iptables", "noise" }
+local expects_nothing = { noise = true }
 
 print("== golden-file cases ==")
 for _, name in ipairs(cases) do
@@ -94,6 +114,8 @@ for _, name in ipairs(cases) do
     local input = INPUTS .. "/" .. name .. ".log"
     if not file_exists(input) then
         bad(name, "missing input " .. input)
+    elseif #H.read_lines(input) == 0 then
+        bad(name, "empty input " .. input)
     else
         local events = H.run(H.read_lines(input))
         local got = {}
@@ -108,6 +130,8 @@ for _, name in ipairs(cases) do
             if not exp then
                 bad(name, "missing expected fixture " .. exp_path ..
                     " (run with UPDATE=1 to create)")
+            elseif (#exp == 0) ~= (expects_nothing[name] == true) then
+                bad(name, "expected fixture has " .. #exp .. " events")
             elseif #exp ~= #got then
                 bad(name, "event count: expected " .. #exp .. " got " .. #got)
                 for i = 1, math.max(#exp, #got) do
@@ -119,7 +143,7 @@ for _, name in ipairs(cases) do
             else
                 local mismatch = false
                 for i = 1, #exp do
-                    if exp[i] ~= got[i] then
+                    if same_numbers(exp[i]) ~= same_numbers(got[i]) then
                         mismatch = true
                         print("       [" .. i .. "] exp: " .. exp[i])
                         print("       [" .. i .. "] got: " .. got[i])
