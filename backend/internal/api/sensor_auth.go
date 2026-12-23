@@ -71,6 +71,9 @@ type sensorRegistrationResponse struct {
 	TokenID       string `json:"token_id,omitempty"`
 	TokenWarning  string `json:"token_warning,omitempty"`
 	DeliveryEpoch string `json:"delivery_epoch,omitempty"`
+	// PrimaryRequestIgnored is set when a caller without an admin bearer asked for
+	// is_primary. Only an admin may choose the primary sensor.
+	PrimaryRequestIgnored bool `json:"primary_request_ignored,omitempty"`
 }
 
 func (s *Server) requireAuthenticatedSensorID(w http.ResponseWriter, r *http.Request, ids ...string) (string, bool) {

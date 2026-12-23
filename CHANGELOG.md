@@ -18,6 +18,9 @@ Public-beta hardening. Highlights in flight:
 - Sensor registration and reset-code minting trim `sensor_id` and refuse a new
   identity containing whitespace, control or non-printable characters (#48). Sensors
   already enrolled under such an id keep working.
+- A sensor can no longer elect itself primary while registering (#49): `is_primary` is
+  honoured only with an admin token. The first sensor still becomes primary
+  automatically; change it from the dashboard.
 
 ### Fixed
 - Fresh databases now create the `suppression_rules` table (migration runner runs

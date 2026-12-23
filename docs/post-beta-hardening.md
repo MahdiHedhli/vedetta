@@ -35,17 +35,25 @@ variants (`...-arm64` vs `...-arm64 `) registered as *distinct* identities.
 - **Where:** `backend/internal/api/sensor_id.go`, `handleSensorRegister`,
   `handleGenerateEnrollmentCode`, `sensor/internal/client/core.go`.
 
-## 2. Move `is_primary` election entirely behind the admin route — LOW
+## 2. Move `is_primary` election entirely behind the admin route — ADDRESSED (#49)
 
-`is_primary` is client-controlled on *any* authenticated registration, so a
-newly-enrolled sensor (with a valid code) can send `is_primary:true` and demote
+`is_primary` was client-controlled on *any* authenticated registration, so a
+newly-enrolled sensor (with a valid code) could send `is_primary:true` and demote
 the current primary.
 
-- **Impact:** LOW — needs a valid code; only affects primary election.
-- **Fix:** move primary election to an admin-only endpoint; ignore client
-  `is_primary` on self-registration (keep the auto-promote-first-sensor default).
-- **Where:** `backend/internal/store/sensors.go` (`registerSensorOn` `makePrimary`),
-  `backend/internal/api/router.go`.
+- **Rule:** registration honours `is_primary` only when the request carries an admin
+  bearer. For an enrollment code, setup code, or sensor token, Core drops the flag
+  before anything is written and adds `"primary_request_ignored": true` to the
+  response.
+- **Unchanged:** the first sensor becomes primary automatically, and a fleet with no
+  active primary repairs itself on the next registration, whoever makes it. The
+  store functions keep their contract; the decision is made in the handler.
+- **Choosing a primary:** an admin uses the dashboard or
+  `PUT /api/v1/sensor/{sensor_id}/primary`.
+- **Sensor side:** `--primary` is still sent, because Core and sensors upgrade
+  independently and an older Core honours it. When Core reports the request as
+  ignored, the sensor logs one hint per process.
+- **Where:** `handleSensorRegister`, `sensor/internal/client/core.go`.
 
 ## 3. Tighten enrollment recovery window + existence oracle — LOW / informational
 

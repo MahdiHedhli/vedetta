@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -38,6 +39,7 @@ type CoreClient struct {
 	tokenMu       sync.RWMutex
 	authToken     string
 	registerMu    sync.Mutex
+	primaryHinted bool // guarded by registerMu
 	deliveryMu    sync.RWMutex
 	deliveryEpoch string
 	persistMu     sync.Mutex
@@ -115,6 +117,9 @@ type sensorRegistrationResponse struct {
 	TokenID       string `json:"token_id,omitempty"`
 	TokenWarning  string `json:"token_warning,omitempty"`
 	DeliveryEpoch string `json:"delivery_epoch,omitempty"`
+	// PrimaryRequestIgnored reports that Core did not act on is_primary because the
+	// request carried no admin bearer. An older Core never sets it.
+	PrimaryRequestIgnored bool `json:"primary_request_ignored,omitempty"`
 }
 
 // New creates a CoreClient pointed at the given API base URL.
@@ -256,6 +261,12 @@ func (c *CoreClient) Register(ctx context.Context, cidr string, primary bool, in
 
 	if !c.TokenConfigured() {
 		return fmt.Errorf("sensor registration did not return a usable auth token")
+	}
+	// is_primary is still sent because an older Core honours it. Say once why this
+	// Core did not; registration repeats and the answer does not change.
+	if resp.PrimaryRequestIgnored && !c.primaryHinted {
+		c.primaryHinted = true
+		log.Printf("Core ignored --primary: only an admin can choose the primary sensor, from the dashboard's Sensors view. The first sensor enrolled becomes primary automatically.")
 	}
 	epoch := strings.TrimSpace(resp.DeliveryEpoch)
 	if epoch != "" && !validDeliveryEpoch(epoch) {

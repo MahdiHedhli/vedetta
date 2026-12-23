@@ -1290,6 +1290,24 @@ func (s *Server) handleSensorRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Read the bearer up front, but act on a bad one only after the recovery path
+	// below: a sensor recovering a lost response may still hold a stale token.
+	var presentedToken *auth.Token
+	var bearerErr error
+	if authHeader := strings.TrimSpace(r.Header.Get("Authorization")); authHeader != "" {
+		presentedToken, bearerErr = auth.ValidateAuthorizationHeader(s.DB, authHeader)
+	}
+	isAdmin := presentedToken != nil && presentedToken.Scope == auth.ScopeAdmin
+
+	// Which sensor is primary is an admin decision (PUT /sensor/{sensorID}/primary).
+	// Self-registration may ask, but the request is dropped here, before any store
+	// call. The store still promotes the first sensor and repairs a fleet that has no
+	// primary.
+	primaryIgnored := body.IsPrimary && !isAdmin
+	if primaryIgnored {
+		body.IsPrimary = false
+	}
+
 	// Issue #44: idempotent enrollment recovery. Core consumes the single-use code
 	// and mints the sensor's only raw bearer BEFORE this response reaches the sensor.
 	// If that first response is lost, the code is spent and the token exists, so a
@@ -1344,6 +1362,8 @@ func (s *Server) handleSensorRegister(w http.ResponseWriter, r *http.Request) {
 						TokenID:       tokenID,
 						TokenWarning:  "save this token now — it will not be displayed again",
 						DeliveryEpoch: deliveryEpoch,
+
+						PrimaryRequestIgnored: primaryIgnored,
 					})
 					return
 				}
@@ -1359,15 +1379,11 @@ func (s *Server) handleSensorRegister(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	var presentedToken *auth.Token
-	authHeader := strings.TrimSpace(r.Header.Get("Authorization"))
-	if authHeader != "" {
-		var err error
-		presentedToken, err = auth.ValidateAuthorizationHeader(s.DB, authHeader)
-		if err != nil {
-			writeJSON(w, http.StatusUnauthorized, map[string]any{"error": err.Error()})
-			return
-		}
+	if bearerErr != nil {
+		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": bearerErr.Error()})
+		return
+	}
+	if presentedToken != nil {
 		switch presentedToken.Scope {
 		case auth.ScopeAdmin:
 			// An admin may enroll or reset any sensor (authenticated sensor reset).
@@ -1426,7 +1442,7 @@ func (s *Server) handleSensorRegister(w http.ResponseWriter, r *http.Request) {
 		// would let anyone holding a 15-minute generic code undo an admin revocation or
 		// hijack a guessable id (beta-gate B1a). Reset/reactivation is authenticated.
 		switch {
-		case presentedToken != nil && presentedToken.Scope == auth.ScopeAdmin:
+		case isAdmin:
 			// Admin-initiated reset/reactivation.
 			log.Printf("Sensor %s reset by admin token %s — revoking any old token, issuing a new one", body.SensorID, presentedToken.TokenID)
 			resetExisting = true
@@ -1465,7 +1481,6 @@ func (s *Server) handleSensorRegister(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "failed to check admin state"})
 			return
 		}
-		isAdmin := presentedToken != nil && presentedToken.Scope == auth.ScopeAdmin
 		switch {
 		case !hasAdmin:
 			// Bootstrap: no admin exists yet. A brand-new sensor may enroll ONLY with
@@ -1512,8 +1527,9 @@ func (s *Server) handleSensorRegister(w http.ResponseWriter, r *http.Request) {
 	}
 
 	response := sensorRegistrationResponse{
-		Status:   "registered",
-		SensorID: body.SensorID,
+		Status:                "registered",
+		SensorID:              body.SensorID,
+		PrimaryRequestIgnored: primaryIgnored,
 	}
 
 	// Mint a fresh token for a brand-new identity or an authorized reset; otherwise
