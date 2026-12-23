@@ -1,0 +1,139 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+func openCounterDB(t *testing.T, migrated bool) *DB {
+	t.Helper()
+	if migrated {
+		t.Setenv("VEDETTA_MIGRATIONS_DIR", findMigrationsDir(t))
+	}
+	db, err := Open(filepath.Join(t.TempDir(), "counters.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	return db
+}
+
+func TestCollectionCountersAccumulateAndSaturate(t *testing.T) {
+	db := openCounterDB(t, true)
+	ctx, now := context.Background(), time.Now().UTC()
+	add := func(delta CollectionCounterDelta) {
+		t.Helper()
+		if err := db.AddCollectionCounters(ctx, "collector", delta, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add(CollectionCounterDelta{Received: 5, Inserted: 1, Duplicates: 1, Rejected: 1, Merged: 1, Failed: 1, Truncated: 1, LastRejectReason: "field_too_long"})
+	add(CollectionCounterDelta{Received: 2, Inserted: 2})
+	got, err := db.ListCollectionCounters(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := CollectionCounters{Received: 7, Inserted: 3, Duplicates: 1, Rejected: 1, Merged: 1, Failed: 1, Truncated: 1, LastRejectReason: "field_too_long"}
+	if len(got) != 1 || got["collector"] != want {
+		t.Fatalf("counters = %+v, want %+v", got, want)
+	}
+
+	add(CollectionCounterDelta{Received: maxCollectionCounter, Inserted: maxCollectionCounter})
+	add(CollectionCounterDelta{Received: maxCollectionCounter, Inserted: maxCollectionCounter})
+	got, err = db.ListCollectionCounters(ctx)
+	if err != nil {
+		t.Fatalf("totals overflowed out of the integer range: %v", err)
+	}
+	if got["collector"].Received != maxCollectionCounter || got["collector"].Inserted != maxCollectionCounter {
+		t.Fatalf("totals did not saturate: %+v", got["collector"])
+	}
+}
+
+func TestCollectionCountersRefuseInvalidInput(t *testing.T) {
+	db := openCounterDB(t, true)
+	ctx := context.Background()
+	if err := db.AddCollectionCounters(ctx, "collector", CollectionCounterDelta{Received: 2, Inserted: 1}, time.Time{}); !errors.Is(err, ErrCollectionCounterImbalance) {
+		t.Errorf("an unaccounted record was accepted: %v", err)
+	}
+	if err := db.AddCollectionCounters(ctx, "collector", CollectionCounterDelta{Inserted: -1, Failed: 1}, time.Time{}); err == nil {
+		t.Error("a negative count was accepted")
+	}
+	if err := db.AddCollectionCounters(ctx, " ", CollectionCounterDelta{}, time.Time{}); err == nil {
+		t.Error("an empty source id was accepted")
+	}
+	if err := db.ApplyCollectionDropReport(ctx, "sensor:a", CollectionDropReport{Epoch: "e", SourceDropped: -1}, time.Time{}); err == nil {
+		t.Error("a negative drop total was accepted")
+	}
+	if err := db.ApplyCollectionDropReport(ctx, "sensor:a", CollectionDropReport{}, time.Time{}); err == nil {
+		t.Error("a report without an epoch was accepted")
+	}
+	if got, err := db.ListCollectionCounters(ctx); err != nil || len(got) != 0 {
+		t.Fatalf("refused input left rows: %+v err=%v", got, err)
+	}
+}
+
+func TestCollectionCountersConcurrentWritersLoseNothing(t *testing.T) {
+	db := openCounterDB(t, true)
+	const workers, rounds = 8, 10
+	var wg sync.WaitGroup
+	errs := make(chan error, workers*rounds*2)
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range rounds {
+				errs <- db.AddCollectionCounters(context.Background(), "sensor:a", CollectionCounterDelta{Received: 1, Inserted: 1}, time.Time{})
+				errs <- db.ApplyCollectionDropReport(context.Background(), "sensor:a", CollectionDropReport{Epoch: "e", SourceDropped: int64(i + 1)}, time.Time{})
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := db.ListCollectionCounters(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := got["sensor:a"]; c.Received != workers*rounds || c.SourceDropped != rounds {
+		t.Fatalf("counters = %+v, want received %d and source_dropped %d", c, workers*rounds, rounds)
+	}
+}
+
+// The embedded schema used without migration files must match migration 031.
+func TestCollectionCountersSchemaParity(t *testing.T) {
+	columns := func(db *DB) string {
+		t.Helper()
+		rows, err := db.Query(`SELECT name || ':' || type || ':' || "notnull" || ':' || COALESCE(dflt_value, 'none') || ':' || pk
+			FROM pragma_table_info('collection_source_counters') ORDER BY cid`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		var out []string
+		for rows.Next() {
+			var column string
+			if err := rows.Scan(&column); err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, column)
+		}
+		return strings.Join(out, "\n")
+	}
+	embedded := openCounterDB(t, false)
+	if _, err := embedded.ListCollectionCounters(context.Background()); err != nil {
+		t.Fatalf("first use without migration files: %v", err)
+	}
+	migrated := openCounterDB(t, true)
+	if got, want := columns(embedded), columns(migrated); want == "" || got != want {
+		t.Fatalf("embedded schema:\n%s\nmigration 031:\n%s", got, want)
+	}
+}

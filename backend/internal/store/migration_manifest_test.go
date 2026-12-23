@@ -68,6 +68,7 @@ func TestFreshMigrationsProduceCompleteSchema(t *testing.T) {
 		"device_identity_evidence", "device_identity_evidence_strength", "device_identity_evidence_validity", "device_identity_actions",
 		"event_detection_evidence", "findings", "finding_events", "finding_evidence",
 		"finding_status_history", "finding_suppression_rules", "finding_suppression_history", "collection_source_health",
+		"collection_source_counters",
 		"sensor_lifecycle_events",
 		"sensor_report_time_normalizations",
 		"sensor_report_time_raw_epochs",
@@ -122,6 +123,13 @@ func TestFreshMigrationsProduceCompleteSchema(t *testing.T) {
 	for _, col := range []string{"epoch_order", "sensor_id", "delivery_epoch", "issued_at", "activated_at", "ever_activated_at"} {
 		if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('arp_cache_delivery_epochs') WHERE name=?`, col).Scan(&count); err != nil || count != 1 {
 			t.Errorf("expected arp_cache_delivery_epochs.%s after migration 030 (count=%d err=%v)", col, count, err)
+		}
+	}
+	for _, col := range []string{"source_id", "received_total", "inserted_total", "duplicate_total", "rejected_total",
+		"merged_total", "failed_total", "truncated_total", "source_dropped_total", "capture_dropped_total",
+		"source_epoch", "source_dropped_seen", "capture_dropped_seen", "last_reject_reason", "updated_at"} {
+		if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('collection_source_counters') WHERE name=?`, col).Scan(&count); err != nil || count != 1 {
+			t.Errorf("expected collection_source_counters.%s after migration 031 (count=%d err=%v)", col, count, err)
 		}
 	}
 	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master
