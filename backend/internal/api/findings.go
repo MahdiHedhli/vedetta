@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"sort"
 	"strconv"
@@ -197,6 +198,8 @@ type detectionHealthActor struct {
 	EventCount  *int64     `json:"event_count,omitempty"`
 	ItemCount   *int       `json:"item_count,omitempty"`
 	Error       string     `json:"error,omitempty"`
+	// Counters are a collection source's cumulative intake totals. Feeds have none.
+	Counters *store.CollectionCounters `json:"counters,omitempty"`
 }
 
 func (s *Server) handleDetectionHealth(w http.ResponseWriter, r *http.Request) {
@@ -279,8 +282,18 @@ func (s *Server) handleDetectionHealth(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	// Counters explain health but do not decide it. If they cannot be read, leave
+	// them out: a zero would claim that nothing was lost.
+	counters, countersErr := s.DB.ListCollectionCounters(r.Context())
+	if countersErr != nil {
+		log.Printf("Read collection counters: %v", countersErr)
+	}
 	sources := make([]detectionHealthActor, 0, len(sourceMap))
-	for _, source := range sourceMap {
+	for id, source := range sourceMap {
+		if countersErr == nil {
+			total := counters[id]
+			source.Counters = &total
+		}
 		sources = append(sources, source)
 	}
 	sort.Slice(sources, func(i, j int) bool { return sources[i].Name < sources[j].Name })

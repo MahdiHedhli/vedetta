@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"crypto/subtle"
 	"encoding/csv"
 	"encoding/json"
@@ -580,10 +581,22 @@ func (s *Server) handleIngest(w http.ResponseWriter, r *http.Request) {
 	// The middleware admits admin/ingest tokens (and the zero-token bootstrap
 	// window) on /ingest. Read and sensor credentials cannot cross this boundary.
 
+	refuse := func(message, reason string) {
+		markCollectorError(message)
+		s.refuseRequest(r.Context(), collectorSourceID, reason)
+	}
+
 	// Read body (limit to 10MB to prevent abuse)
-	body, err := io.ReadAll(io.LimitReader(r.Body, 10<<20))
+	body, err := readLimitedBody(r.Body, maxIngestBodyBytes)
+	if errors.Is(err, errBodyTooLarge) {
+		refuse("collector request body is over the size limit", processing.RejectRequestTooLarge)
+		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{
+			"error": processing.RejectRequestTooLarge, "max_bytes": maxIngestBodyBytes,
+		})
+		return
+	}
 	if err != nil {
-		markCollectorError("failed to read collector request body")
+		refuse("failed to read collector request body", "")
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "failed to read body"})
 		return
 	}
@@ -591,14 +604,13 @@ func (s *Server) handleIngest(w http.ResponseWriter, r *http.Request) {
 	// Parse: accept both a single event object and an array of events.
 	// Also handle Fluent Bit's HTTP output format: array of [timestamp, record] pairs.
 	var events []models.Event
-	received := 0
-	decodeRejected := 0
+	var accounting processing.BatchAccounting
 	ignored := 0 // No Core-side ignorable record classes are currently documented.
 
 	// Try array first
 	trimmed := strings.TrimSpace(string(body))
 	if len(trimmed) == 0 {
-		markCollectorError("empty collector request body")
+		refuse("empty collector request body", processing.RejectMalformedRecord)
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "empty body"})
 		return
 	}
@@ -607,11 +619,11 @@ func (s *Server) handleIngest(w http.ResponseWriter, r *http.Request) {
 		// Could be an array of events or Fluent Bit [timestamp, record] pairs
 		var rawArray []json.RawMessage
 		if err := json.Unmarshal(body, &rawArray); err != nil {
-			markCollectorError("invalid collector JSON array")
+			refuse("invalid collector JSON array", processing.RejectMalformedRecord)
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid JSON array"})
 			return
 		}
-		received = len(rawArray)
+		accounting.Received = len(rawArray)
 
 		for _, raw := range rawArray {
 			// To preserve ALL top-level fields from the collector record (e.g. raw_log, and any action/protocol/src_ip etc
@@ -692,16 +704,16 @@ func (s *Server) handleIngest(w http.ResponseWriter, r *http.Request) {
 			// HTTP. Core therefore has no intentionally ignorable payload shape: an
 			// unrecognized top-level item is malformed and must be accounted for as
 			// rejected rather than silently proving collection health.
-			decodeRejected++
+			accounting.Reject(processing.RejectMalformedRecord, 1)
 		}
 	} else if trimmed[0] == '{' {
-		received = 1
+		accounting.Received = 1
 		// Single event object
 		recMap := map[string]any{}
 		_ = json.Unmarshal(body, &recMap)
 		var evt models.Event
 		if err := json.Unmarshal(body, &evt); err != nil {
-			markCollectorError("invalid collector JSON object")
+			refuse("invalid collector JSON object", processing.RejectMalformedRecord)
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid JSON object"})
 			return
 		}
@@ -728,7 +740,7 @@ func (s *Server) handleIngest(w http.ResponseWriter, r *http.Request) {
 		evt.Metadata = string(b)
 		events = append(events, evt)
 	} else {
-		markCollectorError("collector payload is not a JSON object or array")
+		refuse("collector payload is not a JSON object or array", processing.RejectMalformedRecord)
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "expected JSON object or array"})
 		return
 	}
@@ -739,12 +751,18 @@ func (s *Server) handleIngest(w http.ResponseWriter, r *http.Request) {
 
 	// Validate and assign defaults
 	accepted := make([]models.Event, 0, len(events))
-	rejected := decodeRejected
 	missingIdentity := 0
+	overLimit := 0
 	for _, e := range events {
 		// Validate event_type
 		if !allowedEventTypes[e.EventType] {
-			rejected++
+			accounting.Reject(processing.RejectUnsupportedEventType, 1)
+			continue
+		}
+		// Refuse oversized identifying fields before hashing or parsing them.
+		if reason := processing.CheckEventScalars(e); reason != "" {
+			accounting.Reject(reason, 1)
+			overLimit++
 			continue
 		}
 
@@ -753,7 +771,7 @@ func (s *Server) handleIngest(w http.ResponseWriter, r *http.Request) {
 		// real identical occurrences and one retry are indistinguishable. Reject it
 		// instead of collapsing every future occurrence onto a zero-time UUID.
 		if e.Timestamp.IsZero() && upstreamEventID == "" {
-			rejected++
+			accounting.Reject(processing.RejectMissingEventIdentity, 1)
 			missingIdentity++
 			continue
 		}
@@ -827,12 +845,17 @@ func (s *Server) handleIngest(w http.ResponseWriter, r *http.Request) {
 	if summary.Failed > 0 {
 		log.Printf("Ingest processing failures: %d (first: %v)", summary.Failed, summary.FirstError)
 	}
+	accounting.AddDispositions(summary.BatchAccounting)
+	overLimit += summary.Rejected
+	s.recordAccounting(r.Context(), collectorSourceID, accounting)
 	processed := summary.Inserted + summary.Duplicates
-	totalRejected := rejected + summary.Failed
+	// This response has always reported failed records under rejected as well. The
+	// stored counters and reject_reasons keep the two apart.
+	totalRejected := accounting.Rejected + summary.Failed
 	if summary.Failed > 0 {
 		markCollectorError("event processing failed")
 	} else if processed == 0 {
-		markCollectorError(fmt.Sprintf("collector batch contained no accepted events (received=%d rejected=%d ignored=%d)", received, totalRejected, ignored))
+		markCollectorError(fmt.Sprintf("collector batch contained no accepted events (received=%d rejected=%d ignored=%d)", accounting.Received, totalRejected, ignored))
 	} else if err := s.DB.MarkCollectionSuccess(r.Context(), "collector", "push", "Collector/syslog", int64(processed), time.Now().UTC()); err != nil {
 		log.Printf("Mark collector health success: %v", err)
 	}
@@ -842,14 +865,16 @@ func (s *Server) handleIngest(w http.ResponseWriter, r *http.Request) {
 		// Fluent Bit retries only non-2xx responses. Successfully committed
 		// siblings remain safe because missing upstream IDs are deterministic.
 		status = http.StatusInternalServerError
-	} else if processed == 0 {
+	} else if processed == 0 && overLimit == 0 {
 		// A decoded request with no usable records is semantically malformed. A
 		// non-2xx response makes Fluent Bit retain/retry the batch, while collector
 		// health remains visibly failed instead of claiming a healthy empty source.
+		// An over-limit record is different: it is well-formed and will be over the
+		// limit every time, so it is acknowledged rather than retried.
 		status = http.StatusUnprocessableEntity
 	}
 	response := map[string]any{
-		"received":               received,
+		"received":               accounting.Received,
 		"accepted":               processed,
 		"inserted":               summary.Inserted,
 		"duplicates":             summary.Duplicates,
@@ -857,6 +882,8 @@ func (s *Server) handleIngest(w http.ResponseWriter, r *http.Request) {
 		"ignored":                ignored,
 		"failed":                 summary.Failed,
 		"missing_event_identity": missingIdentity,
+		"truncated":              accounting.Truncated,
+		"reject_reasons":         rejectReasons(accounting),
 	}
 	if processed == 0 && summary.Failed == 0 {
 		response["error"] = "collector batch contained no accepted events"
@@ -1933,9 +1960,9 @@ func (s *Server) handleSensorWork(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleSensorHeartbeat keeps process reachability independent from the much
-// slower network-scan cadence. It deliberately records only sensor last_seen:
-// detection health still requires a successfully committed event batch before
-// it can claim capture is healthy.
+// slower network-scan cadence. It records sensor last_seen and, when the optional
+// body carries one, the sensor's own loss counters. Neither claims that capture is
+// healthy: detection health still requires a successfully committed event batch.
 func (s *Server) handleSensorHeartbeat(w http.ResponseWriter, r *http.Request) {
 	if s.DB == nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "database not available"})
@@ -1948,6 +1975,30 @@ func (s *Server) handleSensorHeartbeat(w http.ResponseWriter, r *http.Request) {
 	if err := s.DB.TouchSensor(sensorID); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "could not record sensor heartbeat"})
 		return
+	}
+	// Liveness is already recorded: an unusable health report is refused without
+	// making a running sensor look offline.
+	raw, err := readLimitedBody(r.Body, maxHeartbeatBodyBytes)
+	if errors.Is(err, errBodyTooLarge) {
+		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{
+			"error": processing.RejectRequestTooLarge, "max_bytes": maxHeartbeatBodyBytes,
+		})
+		return
+	}
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "failed to read body"})
+		return
+	}
+	report, err := parseSensorHealth(raw)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+	if report != nil {
+		// Reported totals are cumulative, so the next heartbeat covers a lost write.
+		if err := s.DB.ApplyCollectionDropReport(r.Context(), sensorSourceID(sensorID), *report, time.Now().UTC()); err != nil {
+			log.Printf("Record sensor health report: %v", err)
+		}
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -2242,27 +2293,25 @@ func (s *Server) handleSensorDNS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var body struct {
-		SensorID string `json:"sensor_id"`
-		Queries  []struct {
-			ObservationID string   `json:"observation_id,omitempty"`
-			Timestamp     int64    `json:"timestamp"` // unix millis or seconds (auto-detected for compat)
-			Domain        string   `json:"domain"`
-			QueryType     string   `json:"query_type"`
-			ClientIP      string   `json:"client_ip"`
-			ResponseIP    string   `json:"response_ip,omitempty"`
-			ServerIP      string   `json:"server_ip,omitempty"`
-			Direction     string   `json:"direction,omitempty"`
-			RCode         string   `json:"response_code,omitempty"`
-			Blocked       bool     `json:"blocked"`
-			Source        string   `json:"source"`
-			Answers       []string `json:"answers,omitempty"` // resolved destinations from sensor (for actionability)
-			Process       string   `json:"process,omitempty"` // originating process hint (if sensor has local visibility)
-		} `json:"queries"`
+	refuse := func(status int, message, reason string) {
+		if sourceID, ok := s.authenticatedSensorSource(r); ok {
+			s.refuseRequest(r.Context(), sourceID, reason)
+		}
+		writeJSON(w, status, map[string]any{"error": message})
 	}
-
-	if err := json.NewDecoder(io.LimitReader(r.Body, 5<<20)).Decode(&body); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid JSON"})
+	raw, err := readLimitedBody(r.Body, maxSensorDNSBodyBytes)
+	if errors.Is(err, errBodyTooLarge) {
+		refuse(http.StatusRequestEntityTooLarge, processing.RejectRequestTooLarge, processing.RejectRequestTooLarge)
+		return
+	}
+	if err != nil {
+		refuse(http.StatusBadRequest, "failed to read body", "")
+		return
+	}
+	var body sensorDNSRequest
+	// A Decoder, unlike Unmarshal, keeps accepting data after the first value.
+	if err := json.NewDecoder(bytes.NewReader(raw)).Decode(&body); err != nil {
+		refuse(http.StatusBadRequest, "invalid JSON", processing.RejectMalformedRecord)
 		return
 	}
 	sensorID, ok := s.requireAuthenticatedSensorID(w, r, body.SensorID, r.Header.Get("X-Sensor-ID"))
@@ -2276,16 +2325,37 @@ func (s *Server) handleSensorDNS(w http.ResponseWriter, r *http.Request) {
 
 	log.Printf("Sensor %s sent %d DNS queries", sensorID, len(body.Queries))
 
-	if len(body.Queries) == 0 {
-		writeJSON(w, http.StatusOK, map[string]any{"accepted": 0})
+	sourceID := sensorSourceID(sensorID)
+	accounting := processing.BatchAccounting{Received: len(body.Queries)}
+	// respond counts the delivery and reports the same accounting to the sensor.
+	respond := func(status int, extra map[string]any) {
+		s.recordAccounting(r.Context(), sourceID, accounting)
+		response := map[string]any{
+			"received": accounting.Received, "accepted": accounting.Inserted + accounting.Duplicates,
+			"inserted": accounting.Inserted, "duplicates": accounting.Duplicates, "rejected": accounting.Rejected,
+			"merged": accounting.Merged, "truncated": accounting.Truncated, "reject_reasons": rejectReasons(accounting),
+		}
+		for key, value := range extra {
+			response[key] = value
+		}
+		writeJSON(w, status, response)
+	}
+	if len(body.Queries) > maxSensorDNSQueries {
+		accounting.Reject(processing.RejectRequestTooLarge, len(body.Queries))
+		_ = s.DB.MarkCollectionError(r.Context(), sourceID, "sensor", "Sensor "+sensorID, "request is over the query limit", time.Now().UTC())
+		respond(http.StatusRequestEntityTooLarge, map[string]any{
+			"error": processing.RejectRequestTooLarge, "max_queries": maxSensorDNSQueries,
+		})
 		return
 	}
 
 	// Convert DNS queries to Events
 	events := make([]models.Event, 0, len(body.Queries))
-	for _, q := range body.Queries {
-		if q.Domain == "" || q.ClientIP == "" {
-			continue // skip invalid queries
+	for _, rawQuery := range body.Queries {
+		q, reason := decodeSensorDNSQuery(rawQuery)
+		if reason != "" {
+			accounting.Reject(reason, 1)
+			continue
 		}
 
 		// Timestamp: support millis (preferred for precision) or legacy seconds
@@ -2318,6 +2388,11 @@ func (s *Server) handleSensorDNS(w http.ResponseWriter, r *http.Request) {
 			NetworkSegment: "default",
 			DNSSource:      q.Source,
 		}
+		// Refuse oversized identifying fields before hashing or parsing them.
+		if reason := processing.CheckEventScalars(event); reason != "" {
+			accounting.Reject(reason, 1)
+			continue
+		}
 		// The authenticated sensor identity and original (pre-clamp) observation
 		// time make retransmission idempotent even after a partial batch failure.
 		direction := strings.ToLower(strings.TrimSpace(q.Direction))
@@ -2349,6 +2424,12 @@ func (s *Server) handleSensorDNS(w http.ResponseWriter, r *http.Request) {
 				event.ResolvedIP = q.Answers[0]
 			}
 		}
+		if len(q.AnswerRecords) > 0 {
+			metadata["dns_answer_records"] = q.AnswerRecords
+		}
+		if q.AnswersTruncated {
+			metadata["dns_answers_truncated"] = true
+		}
 
 		if q.Process != "" {
 			metadata["process"] = q.Process
@@ -2367,28 +2448,32 @@ func (s *Server) handleSensorDNS(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if len(events) == 0 {
-		writeJSON(w, http.StatusOK, map[string]any{"accepted": 0})
+		respond(http.StatusOK, nil)
 		return
 	}
 
 	// Deduplicate gateway echoes before enrichment
+	decoded := len(events)
 	events = deduplicateGatewayEchoes(events)
+	accounting.Merged = decoded - len(events)
 
 	// The authenticated sensor ID is part of the temporal identity context.
 	summary := s.processEvents(r.Context(), events, "sensor_dns", sensorID)
+	accounting.AddDispositions(summary.BatchAccounting)
 	if summary.Failed > 0 {
 		log.Printf("Sensor DNS processing failures: %d (first: %v)", summary.Failed, summary.FirstError)
-		_ = s.DB.MarkCollectionError(r.Context(), "sensor:"+sensorID, "sensor", "Sensor "+sensorID, "event processing failed", time.Now().UTC())
-		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "processing failed"})
+		_ = s.DB.MarkCollectionError(r.Context(), sourceID, "sensor", "Sensor "+sensorID, "event processing failed", time.Now().UTC())
+		respond(http.StatusInternalServerError, map[string]any{"error": "processing failed", "failed": summary.Failed})
 		return
 	}
 	acceptedCount := summary.Inserted + summary.Duplicates
-	_ = s.DB.MarkCollectionSuccess(r.Context(), "sensor:"+sensorID, "sensor", "Sensor "+sensorID, int64(acceptedCount), time.Now().UTC())
+	if acceptedCount > 0 {
+		// A batch in which every row was refused is no proof of healthy collection.
+		_ = s.DB.MarkCollectionSuccess(r.Context(), sourceID, "sensor", "Sensor "+sensorID, int64(acceptedCount), time.Now().UTC())
+	}
 
 	s.logInfo("ingest", fmt.Sprintf("Sensor %s ingested %d DNS queries", sensorID, acceptedCount))
-	writeJSON(w, http.StatusOK, map[string]any{
-		"accepted": acceptedCount, "inserted": summary.Inserted, "duplicates": summary.Duplicates,
-	})
+	respond(http.StatusOK, nil)
 }
 
 func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request) {
