@@ -1,0 +1,105 @@
+# Contract: Record Accounting
+
+## Dispositions
+
+Each record in a request ends in exactly one of these:
+
+| Disposition | Meaning | Sender retries? |
+| --- | --- | --- |
+| `inserted` | Stored as a new event | No |
+| `duplicate` | An event with this ID is already stored | No |
+| `rejected` | Refused for good, with a reason | No |
+| `merged` | Joined with its matching query or response in the same request | No |
+| `failed` | Not stored because of an error in Core | Yes |
+
+    received = inserted + duplicate + rejected + merged + failed
+
+`truncated` is a note on a record, not a disposition. A truncated record is also
+counted under one of the five.
+
+Counts describe deliveries. A batch that is retried is received again, and the part
+that was stored the first time counts as duplicate.
+
+## Reject reasons
+
+| Reason | When |
+| --- | --- |
+| `domain_too_long` | Domain over 253 bytes |
+| `field_too_long` | Another single-value field over its limit |
+| `metadata_too_large` | Metadata over 64 KiB after truncation |
+| `missing_client` | DNS record without a client address |
+| `missing_domain` | DNS record without a domain |
+| `unsupported_event_type` | Event type that Core does not accept |
+| `missing_event_identity` | Collector record with neither timestamp nor upstream ID |
+| `malformed_record` | Record that cannot be decoded |
+| `request_too_large` | Request body over the endpoint's limit |
+
+## Limits
+
+| Field | Limit | Over the limit |
+| --- | --- | --- |
+| Domain | 253 bytes | Reject |
+| Short single values | 64 bytes | Reject |
+| Process name | 256 bytes | Reject |
+| Metadata | 64 KiB, after truncation | Reject |
+| DNS answers | 32 entries of 255 bytes | Truncate and record the field |
+| Tags | 32 entries of 64 bytes | Truncate and record the field |
+| `raw_log` | 8 KiB | Truncate and record the field |
+
+## Go type
+
+`processing.ProcessRecordResult` gains two fields. A rejected record has no `Err`.
+
+```go
+Rejected     bool   `json:"rejected"`
+RejectReason string `json:"reject_reason,omitempty"`
+```
+
+## Responses
+
+Existing keys keep their names and meaning.
+
+- `POST /api/v1/sensor/dns` adds `received`, `accepted`, `inserted`, `duplicates`,
+  `rejected`, `merged`, `truncated` and `reject_reasons`. Some of these are already
+  present in some responses; they are now always present.
+- `POST /api/v1/ingest` adds `truncated` and `reject_reasons`. Its existing `rejected`
+  key also includes failed records, and that stays so for compatibility. Subtract
+  `failed` to get the disposition above.
+
+`reject_reasons` is an object of reason to count, for example `{"missing_client": 2}`.
+
+## Stored counters
+
+Table `collection_source_counters`, migration 031. The key matches collection health:
+`collector`, `sensor:<id>`, `adguard`, `pihole`.
+
+| Column | Type |
+| --- | --- |
+| `source_id` | `TEXT PRIMARY KEY` |
+| `received_total`, `inserted_total`, `duplicate_total`, `rejected_total`, `merged_total`, `failed_total`, `truncated_total`, `source_dropped_total`, `capture_dropped_total` | `INTEGER NOT NULL DEFAULT 0` |
+| `source_epoch` | `TEXT NOT NULL DEFAULT ''` |
+| `source_dropped_seen`, `capture_dropped_seen` | `INTEGER NOT NULL DEFAULT 0` |
+| `last_reject_reason` | `TEXT NOT NULL DEFAULT ''` |
+| `updated_at` | `TIMESTAMP NOT NULL` |
+
+The last two groups support the [sensor health report](sensor-health.md).
+
+## Detection health
+
+Each source in `GET /api/v1/health/detection` gains:
+
+```json
+"counters": {
+  "received": 1200, "inserted": 1100, "duplicates": 60, "rejected": 5,
+  "merged": 35, "failed": 0, "truncated": 2,
+  "source_dropped": 0, "capture_dropped": 0,
+  "last_reject_reason": "missing_client"
+}
+```
+
+Totals are cumulative since the table was created.
+
+## Constitution Check
+
+Additive responses and one new table, so older sensors and collectors keep working.
+Counters hold no addresses, names or record contents, and stay local.
