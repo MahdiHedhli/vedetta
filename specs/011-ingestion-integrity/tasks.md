@@ -30,15 +30,15 @@ when its verification has been run on the branch that holds the work.
 
 ## WP2: Detector state bounds (FR-7 to FR-9, NFR-1, NFR-2)
 
-- [ ] T2.1 — Cap beacon, rebinding and firewall state with constant-time eviction and
+- [x] T2.1 — Cap beacon, rebinding and firewall state with constant-time eviction and
       a counter for each.
       Files: `backend/internal/dnsintel/state_bounds.go`, `beacon.go`, `rebinding.go`,
       `firewall.go`
       Verify: `TestBeaconStateIsCapped`, `TestRebindingStateIsCapped`,
       `TestFirewallStateIsCapped`
-- [ ] T2.2 — Bound what each entry holds.
+- [x] T2.2 — Bound what each entry holds.
       Verify: `TestBeaconWindowDoesNotGrow`, `TestFirewallKeyLengthIsBounded`
-- [ ] T2.3 — Keep rollback correct when a table is full.
+- [x] T2.3 — Keep rollback correct when a table is full.
       Verify: `TestRolledBackEventDoesNotEvict`,
       `TestRolledBackExistingEntryIsRestoredAndEvictable`,
       `TestStateBoundStaysConsistent`
@@ -47,7 +47,7 @@ when its verification has been run on the branch that holds the work.
 - [ ] T2.5 — Add positive, negative, near-match and benign cases for the rebinding and
       bypass detectors.
       Verify: `rebinding_test.go`, `bypass_test.go`
-- [ ] T2.6 — Measure memory and cost per call, and set the caps from the result.
+- [x] T2.6 — Measure memory and cost per call, and set the caps from the result.
       Verify: `BenchmarkDetectorStateMemory` and the three per-call benchmarks
 - [ ] T2.7 — Show evictions in collection health.
       Files: `backend/internal/dnsintel/enricher.go`, `backend/internal/api/router.go`

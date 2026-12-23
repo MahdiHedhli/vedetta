@@ -1,6 +1,8 @@
 package dnsintel
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"log"
 	"math"
@@ -30,13 +32,15 @@ type firewallMeta struct {
 
 // FirewallFirstSeen tracks the first occurrence of a (source_ip, dst_ip, rule)
 // firewall-block tuple so that a first-seen block scores higher than a recurring
-// one. It is an in-memory, thread-safe LRU-by-time map that mirrors the pattern
-// used by the beaconing detector. State is bounded by periodic eviction.
+// one. State is in memory and thread-safe. The number of tuples is capped with
+// least-recently-seen eviction, and tuples also expire after the TTL. An evicted
+// tuple is first-seen again if it returns, so eviction never hides a first-seen
+// block; it can only repeat one.
 type FirewallFirstSeen struct {
-	mu      sync.Mutex
-	seen    map[string]time.Time
-	ttl     time.Duration
-	maxKeys int
+	mu    sync.Mutex
+	seen  map[string]time.Time
+	bound *stateBound[string, time.Time]
+	ttl   time.Duration
 }
 
 // NewFirewallFirstSeen creates a tracker. ttl controls how long a tuple is
@@ -45,10 +49,11 @@ func NewFirewallFirstSeen(ttl time.Duration) *FirewallFirstSeen {
 	if ttl <= 0 {
 		ttl = 24 * time.Hour
 	}
+	seen := make(map[string]time.Time)
 	return &FirewallFirstSeen{
-		seen:    make(map[string]time.Time),
-		ttl:     ttl,
-		maxKeys: 50000,
+		seen:  seen,
+		bound: newStateBound(seen, defaultMaxFirewallKeys, 0),
+		ttl:   ttl,
 	}
 }
 
@@ -59,34 +64,35 @@ func (f *FirewallFirstSeen) Observe(srcIP, dstIP, rule string, now time.Time) bo
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
+	f.bound.use(key)
 	last, ok := f.seen[key]
-	isFirst := !ok || now.Sub(last) > f.ttl
 	f.seen[key] = now
-
-	// Cheap bound: if we blow past the cap, drop the oldest entries.
-	if len(f.seen) > f.maxKeys {
-		cutoff := now.Add(-f.ttl)
-		for k, ts := range f.seen {
-			if ts.Before(cutoff) {
-				delete(f.seen, k)
-			}
-		}
-	}
-	return isFirst
+	return !ok || now.Sub(last) > f.ttl
 }
 
+// maxFirewallKeyBytes bounds what one tuple can hold in memory. Ordinary keys
+// (two addresses and a rule name) are far shorter; longer ones are kept as a
+// digest, which still tells them apart.
+const maxFirewallKeyBytes = 256
+
 func firewallSeenKey(srcIP, dstIP, rule string) string {
-	return srcIP + "|" + dstIP + "|" + rule
+	key := srcIP + "|" + dstIP + "|" + rule
+	if len(key) <= maxFirewallKeyBytes {
+		return key
+	}
+	digest := sha256.Sum256([]byte(key))
+	return "sha256:" + hex.EncodeToString(digest[:])
 }
 
 // EvictStale removes tuples older than ttl.
 func (f *FirewallFirstSeen) EvictStale(now time.Time) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.bound.settle()
 	cutoff := now.Add(-f.ttl)
 	for k, ts := range f.seen {
 		if ts.Before(cutoff) {
-			delete(f.seen, k)
+			f.bound.forget(k)
 		}
 	}
 }
@@ -96,6 +102,14 @@ func (f *FirewallFirstSeen) EntryCount() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return len(f.seen)
+}
+
+// Evictions returns how many tuples the entry cap has displaced since start.
+// Expiry by age is not counted.
+func (f *FirewallFirstSeen) Evictions() uint64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.bound.evictions
 }
 
 // enrichFirewall scores and tags a firewall_log event. It deliberately skips all

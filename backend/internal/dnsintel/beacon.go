@@ -13,11 +13,14 @@ import (
 // CV = stddev / mean. A CV < 0.15 indicates highly regular timing.
 // Normal user browsing has CV > 0.5. Beaconing malware typically CV < 0.1.
 //
-// Memory budget: ~10MB for 100K active (source, domain) pairs with 32-entry
-// rolling windows. Stale entries are evicted after the configured TTL.
+// State is bounded two ways: each pair keeps at most WindowSize timestamps, and
+// the number of pairs is capped with least-recently-seen eviction. Pairs seen
+// only once are evicted before pairs seen repeatedly, because only repeated
+// pairs can become beacons. Stale entries also expire after the configured TTL.
 type BeaconDetector struct {
 	mu      sync.Mutex
 	entries map[beaconKey]*beaconEntry
+	bound   *stateBound[beaconKey, *beaconEntry]
 
 	// MinSamples is the minimum number of queries before scoring (default: 6).
 	MinSamples int
@@ -43,20 +46,41 @@ type beaconEntry struct {
 	lastSeen   time.Time
 }
 
+// record appends ts, keeping the most recent window timestamps. The backing array
+// starts small, since most pairs are seen once, and never grows past the window.
+func (entry *beaconEntry) record(ts time.Time, window int) {
+	window = max(window, 1)
+	entry.lastSeen = ts
+	if n := len(entry.timestamps); n >= window {
+		copy(entry.timestamps, entry.timestamps[n-window+1:])
+		entry.timestamps = entry.timestamps[:window]
+		entry.timestamps[window-1] = ts
+		return
+	}
+	if n := len(entry.timestamps); n == cap(entry.timestamps) {
+		grown := make([]time.Time, n, min(max(2*n, 1), window))
+		copy(grown, entry.timestamps)
+		entry.timestamps = grown
+	}
+	entry.timestamps = append(entry.timestamps, ts)
+}
+
 // BeaconResult holds the output of the beaconing analysis.
 type BeaconResult struct {
-	Score         float64       // 0.0 (not beaconing) to 1.0 (definite beacon)
-	IsBeaconing   bool          // True if CV < threshold and enough samples
-	CV            float64       // Coefficient of variation of intervals
-	MeanInterval  time.Duration // Average time between queries
-	SampleCount   int           // Number of timestamps in the window
+	Score        float64       // 0.0 (not beaconing) to 1.0 (definite beacon)
+	IsBeaconing  bool          // True if CV < threshold and enough samples
+	CV           float64       // Coefficient of variation of intervals
+	MeanInterval time.Duration // Average time between queries
+	SampleCount  int           // Number of timestamps in the window
 }
 
 // NewBeaconDetector creates a BeaconDetector with sensible defaults.
 func NewBeaconDetector() *BeaconDetector {
+	entries := make(map[beaconKey]*beaconEntry)
 	return &BeaconDetector{
-		entries:     make(map[beaconKey]*beaconEntry),
-		MinSamples:  8,  // Increased from 6 → fewer false beacons from short regular bursts
+		entries:     entries,
+		bound:       newStateBound(entries, defaultMaxBeaconPairs, defaultMaxBeaconPairs/2),
+		MinSamples:  8, // Increased from 6 → fewer false beacons from short regular bursts
 		WindowSize:  32,
 		CVThreshold: 0.13, // Slightly stricter than 0.15
 		EntryTTL:    2 * time.Hour,
@@ -70,21 +94,13 @@ func (bd *BeaconDetector) RecordAndScore(sourceHash, domain string, ts time.Time
 	defer bd.mu.Unlock()
 
 	key := beaconKey{SourceHash: sourceHash, Domain: domain}
+	bd.bound.use(key)
 	entry, exists := bd.entries[key]
-
 	if !exists {
-		entry = &beaconEntry{
-			timestamps: make([]time.Time, 0, bd.WindowSize),
-		}
+		entry = &beaconEntry{}
 		bd.entries[key] = entry
 	}
-
-	// Append timestamp, keeping only the most recent WindowSize entries
-	entry.timestamps = append(entry.timestamps, ts)
-	if len(entry.timestamps) > bd.WindowSize {
-		entry.timestamps = entry.timestamps[len(entry.timestamps)-bd.WindowSize:]
-	}
-	entry.lastSeen = ts
+	entry.record(ts, bd.WindowSize)
 
 	// Need minimum samples for meaningful statistics
 	if len(entry.timestamps) < bd.MinSamples {
@@ -139,10 +155,11 @@ func (bd *BeaconDetector) EvictStale(now time.Time) int {
 	bd.mu.Lock()
 	defer bd.mu.Unlock()
 
+	bd.bound.settle()
 	evicted := 0
 	for key, entry := range bd.entries {
 		if now.Sub(entry.lastSeen) > bd.EntryTTL {
-			delete(bd.entries, key)
+			bd.bound.forget(key)
 			evicted++
 		}
 	}
@@ -154,6 +171,14 @@ func (bd *BeaconDetector) EntryCount() int {
 	bd.mu.Lock()
 	defer bd.mu.Unlock()
 	return len(bd.entries)
+}
+
+// Evictions returns how many pairs the entry cap has displaced since start.
+// Expiry by age is not counted.
+func (bd *BeaconDetector) Evictions() uint64 {
+	bd.mu.Lock()
+	defer bd.mu.Unlock()
+	return bd.bound.evictions
 }
 
 func meanFloat(vals []float64) float64 {

@@ -8,10 +8,19 @@ import (
 
 // RebindingDetector identifies DNS rebinding attacks where a domain resolves
 // to a public IP on first resolution, then to a private IP on subsequent resolutions.
+//
+// The number of domains is capped with least-recently-seen eviction, and each
+// domain keeps only its latest public and private address. A domain evicted
+// between its public and its private answer is not detected; one evicted after
+// a detection can be reported again.
 type RebindingDetector struct {
 	mu      sync.RWMutex
 	history map[string]*domainHistory // domain -> resolution history
-	maxAge  time.Duration             // how long to track history (default 24h)
+	bound   *stateBound[string, *domainHistory]
+	maxAge  time.Duration // how long to track history (default 24h)
+
+	// Now is the clock that ages history (default time.Now). Set it before use.
+	Now func() time.Time
 }
 
 // domainHistory tracks IP resolution history for a domain.
@@ -37,9 +46,12 @@ func NewRebindingDetector(maxAge time.Duration) *RebindingDetector {
 	if maxAge == 0 {
 		maxAge = 24 * time.Hour
 	}
+	history := make(map[string]*domainHistory)
 	return &RebindingDetector{
-		history: make(map[string]*domainHistory),
+		history: history,
+		bound:   newStateBound(history, defaultMaxRebindingDomains, 0),
 		maxAge:  maxAge,
+		Now:     time.Now,
 	}
 }
 
@@ -56,20 +68,17 @@ func (r *RebindingDetector) Check(domain, resolvedIP string) *RebindingResult {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	// Clean up stale entries
-	r.evictStale(time.Now())
+	now := r.Now()
+	r.evictStale(now)
 
-	// Get or create history for this domain
+	// Get or create history for this domain. evictStale covers domains in
+	// last-seen order; the age check here covers one that is out of order.
+	r.bound.use(domain)
 	history, exists := r.history[domain]
-	if !exists {
-		history = &domainHistory{
-			lastSeen: time.Now(),
-		}
+	if !exists || history.lastSeen.Before(now.Add(-r.maxAge)) {
+		history = &domainHistory{}
 		r.history[domain] = history
 	}
-
-	// Update history
-	now := time.Now()
 	history.lastSeen = now
 
 	// Check for rebinding: previous resolution was public, current is private
@@ -99,14 +108,29 @@ func (r *RebindingDetector) Check(domain, resolvedIP string) *RebindingResult {
 }
 
 // evictStale removes domain history entries that haven't been updated recently.
-// Must be called with the lock held.
+// Domains are ordered by when they were last seen, so it stops at the first
+// fresh one instead of walking the map. Must be called with the lock held.
 func (r *RebindingDetector) evictStale(now time.Time) {
+	r.bound.settle()
 	cutoff := now.Add(-r.maxAge)
-	for domain, history := range r.history {
-		if history.lastSeen.Before(cutoff) {
-			delete(r.history, domain)
+	for {
+		domain, ok := r.bound.oldest()
+		if !ok {
+			return
 		}
+		if history, present := r.history[domain]; present && !history.lastSeen.Before(cutoff) {
+			return
+		}
+		r.bound.forget(domain)
 	}
+}
+
+// Evictions returns how many domains the entry cap has displaced since start.
+// Expiry by age is not counted.
+func (r *RebindingDetector) Evictions() uint64 {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.bound.evictions
 }
 
 // isPrivateIP checks if an IP address is private (RFC 1918) or link-local (169.254.0.0/16).
