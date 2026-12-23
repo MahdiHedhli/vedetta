@@ -1,0 +1,225 @@
+{
+ "_source": "Synthetic rows. Shape read from AdguardTeam/AdGuardHome tag v0.107.80, internal/querylog/json.go (entriesToJSON, entryToJSON, answerToJSON).",
+ "data": [
+  {
+   "answer": [
+    {
+     "type": "HTTPS",
+     "value": "1 . alpn=\"h2,h3\" ipv4hint=\"192.0.2.80\" ipv6hint=\"2001:db8::80\"",
+     "ttl": 300
+    }
+   ],
+   "answer_dnssec": false,
+   "cached": false,
+   "client": "192.0.2.10",
+   "client_id": "tablet",
+   "client_info": {
+    "whois": {},
+    "name": "tablet",
+    "disallowed_rule": "",
+    "disallowed": false
+   },
+   "client_proto": "doh",
+   "elapsedMs": "1.25",
+   "question": {
+    "class": "IN",
+    "name": "web.example",
+    "type": "HTTPS"
+   },
+   "reason": "NotFilteredNotFound",
+   "rules": [],
+   "status": "NOERROR",
+   "time": "2026-12-20T09:00:05.500000001+01:00",
+   "upstream": "tls://resolver.example:853"
+  },
+  {
+   "answer": [
+    {
+     "type": "A",
+     "value": "0.0.0.0",
+     "ttl": 10
+    }
+   ],
+   "answer_dnssec": false,
+   "cached": false,
+   "client": "192.0.2.11",
+   "client_info": {
+    "whois": {},
+    "name": "",
+    "disallowed_rule": "",
+    "disallowed": false
+   },
+   "client_proto": "",
+   "elapsedMs": "1.25",
+   "filterId": 7,
+   "original_answer": [
+    {
+     "type": "CNAME",
+     "value": "cdn.ads.example.",
+     "ttl": 60
+    },
+    {
+     "type": "A",
+     "value": "198.51.100.7",
+     "ttl": 60
+    }
+   ],
+   "question": {
+    "class": "IN",
+    "name": "ads.example",
+    "type": "A"
+   },
+   "reason": "FilteredBlackList",
+   "rule": "||ads.example^",
+   "rules": [
+    {
+     "filter_list_id": 7,
+     "text": "||ads.example^"
+    }
+   ],
+   "status": "NOERROR",
+   "time": "2026-12-20T09:00:04.400000001+01:00",
+   "upstream": "tls://resolver.example:853"
+  },
+  {
+   "answer": [
+    {
+     "type": "TXT",
+     "value": "\"v=spf1 -all\" \"a\\\"b\\\\c\\200\"",
+     "ttl": 300
+    }
+   ],
+   "answer_dnssec": false,
+   "cached": false,
+   "client": "2001:db8::12",
+   "client_info": {
+    "whois": {},
+    "name": "",
+    "disallowed_rule": "",
+    "disallowed": false
+   },
+   "client_proto": "",
+   "ecs": "198.51.100.0/24",
+   "elapsedMs": "1.25",
+   "question": {
+    "class": "IN",
+    "name": "mail.example",
+    "type": "TXT"
+   },
+   "reason": "NotFilteredNotFound",
+   "rules": [],
+   "status": "NOERROR",
+   "time": "2026-12-20T09:00:03.300000001+01:00",
+   "upstream": "tls://resolver.example:853"
+  },
+  {
+   "answer": [
+    {
+     "type": "AAAA",
+     "value": "::",
+     "ttl": 10
+    }
+   ],
+   "answer_dnssec": false,
+   "cached": false,
+   "client": "192.0.2.13",
+   "client_info": {
+    "whois": {},
+    "name": "",
+    "disallowed_rule": "",
+    "disallowed": false
+   },
+   "client_proto": "",
+   "elapsedMs": "1.25",
+   "filterId": 0,
+   "question": {
+    "class": "IN",
+    "name": "chat.example",
+    "type": "AAAA"
+   },
+   "reason": "FilteredBlockedService",
+   "rule": "||chat.example^",
+   "rules": [
+    {
+     "filter_list_id": 0,
+     "text": "||chat.example^"
+    }
+   ],
+   "service_name": "synthetic_chat",
+   "status": "NOERROR",
+   "time": "2026-12-20T09:00:02.200000001+01:00",
+   "upstream": "tls://resolver.example:853"
+  },
+  {
+   "answer": [
+    {
+     "type": "CNAME",
+     "value": "edge.cdn.example.",
+     "ttl": 120
+    },
+    {
+     "type": "A",
+     "value": "198.51.100.20",
+     "ttl": 60
+    },
+    {
+     "type": "A",
+     "value": "198.51.100.21",
+     "ttl": 60
+    }
+   ],
+   "answer_dnssec": false,
+   "cached": true,
+   "client": "192.0.2.14",
+   "client_info": {
+    "whois": {},
+    "name": "",
+    "disallowed_rule": "",
+    "disallowed": false
+   },
+   "client_proto": "",
+   "elapsedMs": "1.25",
+   "filterId": 0,
+   "question": {
+    "class": "IN",
+    "name": "cdn.example",
+    "type": "A"
+   },
+   "reason": "NotFilteredWhiteList",
+   "rule": "@@||cdn.example^",
+   "rules": [
+    {
+     "filter_list_id": 0,
+     "text": "@@||cdn.example^"
+    }
+   ],
+   "status": "NOERROR",
+   "time": "2026-12-20T09:00:01.100000001+01:00",
+   "upstream": ""
+  },
+  {
+   "answer_dnssec": false,
+   "cached": false,
+   "client": "192.0.2.15",
+   "client_info": {
+    "whois": {},
+    "name": "",
+    "disallowed_rule": "",
+    "disallowed": false
+   },
+   "client_proto": "",
+   "elapsedMs": "1.25",
+   "question": {
+    "class": "IN",
+    "name": "missing.example",
+    "type": "MX"
+   },
+   "reason": "NotFilteredNotFound",
+   "rules": [],
+   "status": "NXDOMAIN",
+   "time": "2026-12-20T09:00:00.000000001+01:00",
+   "upstream": "tls://resolver.example:853"
+  }
+ ],
+ "oldest": "2026-12-20T09:00:00.000000001+01:00"
+}
