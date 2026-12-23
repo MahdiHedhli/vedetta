@@ -9,23 +9,26 @@ when its verification has been run on the branch that holds the work.
 
 ## WP1: Core accounting and input bounds (FR-1 to FR-6)
 
-- [ ] T1.1 — Add migration 031 and the counter store.
+- [x] T1.1 — Add migration 031 and the counter store.
       Files: `siem/migrations/031_collection_counters.sql`, `backend/internal/store/`
       Verify: fresh-install and upgrade tests, totals survive reopening the database
-- [ ] T1.2 — Apply limits in the processor and return rejections with a reason.
+- [x] T1.2 — Apply limits in the processor and return rejections with a reason.
       Files: `backend/internal/processing/`
       Verify: tests at, below and above each limit. A rejected record stores nothing
-- [ ] T1.3 — Count every record on `/ingest` and `/sensor/dns`, and extend both
+- [x] T1.3 — Count every record on `/ingest` and `/sensor/dns`, and extend both
       responses.
       Files: `backend/internal/api/`
       Verify: received equals the sum of the dispositions, for mixed batches too
 - [ ] T1.4 — Count records from the AdGuard and Pi-hole pollers.
       Files: `backend/internal/dnspoller/`
       Verify: records without a client or domain are counted as rejected
-- [ ] T1.5 — Read the heartbeat health report.
+      Note: every record that reaches the processor is counted, and a rejected one no
+      longer stops the poll. Records that a poller skips itself, for want of a client or
+      domain, are not counted yet
+- [x] T1.5 — Read the heartbeat health report.
       Files: `backend/internal/api/`, `backend/internal/store/`
       Verify: empty body, repeated report, new epoch, lower value, body over 4 KiB
-- [ ] T1.6 — Show counters in detection health.
+- [x] T1.6 — Show counters in detection health.
       Verify: API test, and documentation in `docs/schema.md`
 
 ## WP2: Detector state bounds (FR-7 to FR-9, NFR-1, NFR-2)

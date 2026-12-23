@@ -112,7 +112,8 @@ Each requirement belongs to one work package (WP).
 ECH, HTTP/3, CDN and alternate endpoints found in service-binding records are stored
 as context. Their presence never adds to a score, creates a finding or raises a
 priority. A target or address hint counts only if threat intelligence lists it, as with
-any other answer. Encrypted DNS remains a visibility limit: Vedetta cannot see queries it cannot read.
+any other answer. Encrypted DNS remains a visibility limit: Vedetta cannot see queries
+it cannot read.
 
 ## Constitution Check
 

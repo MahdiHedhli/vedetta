@@ -54,6 +54,32 @@ func TestCollectionCountersAccumulateAndSaturate(t *testing.T) {
 	}
 }
 
+func TestCollectionCountersSurviveReopen(t *testing.T) {
+	t.Setenv("VEDETTA_MIGRATIONS_DIR", findMigrationsDir(t))
+	path := filepath.Join(t.TempDir(), "reopen.db")
+	ctx := context.Background()
+	for round := int64(1); round <= 2; round++ {
+		db, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.AddCollectionCounters(ctx, "collector", CollectionCounterDelta{Received: 2, Inserted: 1, Rejected: 1}, time.Time{}); err != nil {
+			t.Fatal(err)
+		}
+		// The same report after a Core restart is still not new loss.
+		if err := db.ApplyCollectionDropReport(ctx, "collector", CollectionDropReport{Epoch: "e", SourceDropped: 5}, time.Time{}); err != nil {
+			t.Fatal(err)
+		}
+		got, err := db.ListCollectionCounters(ctx)
+		if want := (CollectionCounters{Received: 2 * round, Inserted: round, Rejected: round, SourceDropped: 5}); err != nil || got["collector"] != want {
+			t.Fatalf("round %d: counters = %+v err=%v, want %+v", round, got["collector"], err, want)
+		}
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestCollectionCountersRefuseInvalidInput(t *testing.T) {
 	db := openCounterDB(t, true)
 	ctx := context.Background()
