@@ -75,6 +75,7 @@ func normalizeCode(code string) string {
 // response. Returns ok=false when there is no matching, unexpired redemption.
 func (s *EnrollmentStore) LookupRedemption(code, sensorID string) (rawToken, tokenID string, ok bool) {
 	code = normalizeCode(code)
+	sensorID = strings.TrimSpace(sensorID)
 	if code == "" || sensorID == "" {
 		return "", "", false
 	}
@@ -93,6 +94,7 @@ func (s *EnrollmentStore) LookupRedemption(code, sensorID string) (rawToken, tok
 // TTL. No-op for empty inputs.
 func (s *EnrollmentStore) RecordRedemption(code, sensorID, rawToken, tokenID string) {
 	code = normalizeCode(code)
+	sensorID = strings.TrimSpace(sensorID)
 	if code == "" || sensorID == "" || rawToken == "" {
 		return
 	}
@@ -175,6 +177,20 @@ func (s *EnrollmentStore) ConsumeNewSensor(code, sensorID string) bool {
 // never revoke or impersonate an existing (guessable) sensor_id. Single-use.
 func (s *EnrollmentStore) ConsumeReset(code, sensorID string) bool {
 	return s.consume(code, sensorID, true)
+}
+
+// BoundTo reports whether code is an unexpired reset code minted for exactly this
+// sensor_id, without spending it. A generic code is bound to nothing.
+func (s *EnrollmentStore) BoundTo(code, sensorID string) bool {
+	code = normalizeCode(code)
+	sensorID = strings.TrimSpace(sensorID)
+	if code == "" || sensorID == "" {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec, ok := s.codes[code]
+	return ok && rec.sensorID == sensorID && !s.now().After(rec.exp)
 }
 
 // consume is the shared validator. requireBound=true demands a reset code bound
@@ -285,7 +301,13 @@ func (s *Server) handleGenerateEnrollmentCode(w http.ResponseWriter, r *http.Req
 			return
 		}
 	}
-	sensorID := strings.TrimSpace(body.SensorID)
+	sensorID, canonical := normalizeSensorID(body.SensorID)
+	if sensorID == "" && body.SensorID != "" {
+		// Whitespace alone names no sensor. Falling through would silently turn the
+		// requested reset into a generic code.
+		writeInvalidSensorID(w)
+		return
+	}
 
 	if sensorID != "" {
 		// Bind to any EXISTING sensor identity — whether its token is currently active
@@ -298,6 +320,13 @@ func (s *Server) handleGenerateEnrollmentCode(w http.ResponseWriter, r *http.Req
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "failed to check sensor state"})
 			return
+		}
+		if !canonical {
+			if !exists {
+				writeInvalidSensorID(w)
+				return
+			}
+			logGrandfatheredSensorID(sensorID)
 		}
 		if !exists {
 			writeJSON(w, http.StatusBadRequest, map[string]any{

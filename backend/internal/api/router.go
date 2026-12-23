@@ -1281,6 +1281,10 @@ func (s *Server) handleSensorRegister(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid JSON"})
 		return
 	}
+	// Every later comparison, lookup and write uses the trimmed id, so whitespace
+	// variants of one identity cannot become separate rows.
+	var canonicalID bool
+	body.SensorID, canonicalID = normalizeSensorID(body.SensorID)
 	if body.SensorID == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "sensor_id required"})
 		return
@@ -1355,18 +1359,10 @@ func (s *Server) handleSensorRegister(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Branch on sensor IDENTITY existence (row present), NOT active-token existence:
-	// once an admin revokes a sensor its row remains, and a generic new-sensor code
-	// must not be able to re-enroll that id (which would defeat the revocation).
-	sensorExists, err := s.DB.SensorExists(body.SensorID)
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "failed to check sensor identity state"})
-		return
-	}
-
 	var presentedToken *auth.Token
 	authHeader := strings.TrimSpace(r.Header.Get("Authorization"))
 	if authHeader != "" {
+		var err error
 		presentedToken, err = auth.ValidateAuthorizationHeader(s.DB, authHeader)
 		if err != nil {
 			writeJSON(w, http.StatusUnauthorized, map[string]any{"error": err.Error()})
@@ -1384,6 +1380,33 @@ func (s *Server) handleSensorRegister(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusForbidden, map[string]any{"error": "sensor or admin scope required"})
 			return
 		}
+	}
+
+	// A non-canonical id is accepted only when its row predates the rule. Whether
+	// such a row exists is not something to tell a caller who merely names the id,
+	// so decide who is asking BEFORE looking it up: an admin, the sensor's own token
+	// (matched above) or a reset code bound to this id may go on; everyone else gets
+	// the same refusal for a known and an unknown id, with no code spent.
+	if !canonicalID && presentedToken == nil && (s.Enroll == nil || !s.Enroll.BoundTo(enrollCode, body.SensorID)) {
+		writeInvalidSensorID(w)
+		return
+	}
+
+	// Branch on sensor IDENTITY existence (row present), NOT active-token existence:
+	// once an admin revokes a sensor its row remains, and a generic new-sensor code
+	// must not be able to re-enroll that id (which would defeat the revocation).
+	sensorExists, err := s.DB.SensorExists(body.SensorID)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "failed to check sensor identity state"})
+		return
+	}
+
+	if !canonicalID {
+		if !sensorExists {
+			writeInvalidSensorID(w)
+			return
+		}
+		logGrandfatheredSensorID(body.SensorID)
 	}
 
 	// consumedEnrollCode is the enrollment code (if any) this registration spends,

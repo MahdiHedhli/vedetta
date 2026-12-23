@@ -124,7 +124,7 @@ func New(baseURL string) (*CoreClient, error) {
 		return nil, err
 	}
 	hostname, _ := os.Hostname()
-	sensorID := fmt.Sprintf("%s-%s-%s", hostname, runtime.GOOS, runtime.GOARCH)
+	sensorID := sensorIDForHost(hostname)
 
 	tokenPath, err := DefaultTokenPath()
 	if err != nil {
@@ -147,6 +147,14 @@ func New(baseURL string) (*CoreClient, error) {
 			Timeout: 30 * time.Second,
 		},
 	}, nil
+}
+
+// sensorIDForHost derives this sensor's identity. Core trims the id it receives;
+// trimming here as well keeps the registration body and the X-Sensor-ID header in
+// agreement with the id Core stores. Nothing else is folded in or rewritten: any
+// other change would give an already enrolled sensor a new identity.
+func sensorIDForHost(hostname string) string {
+	return strings.TrimSpace(fmt.Sprintf("%s-%s-%s", hostname, runtime.GOOS, runtime.GOARCH))
 }
 
 func normalizeBaseURL(raw string) (string, error) {

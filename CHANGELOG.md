@@ -15,6 +15,9 @@ Public-beta hardening. Highlights in flight:
 - Corrected the telemetry request-signing key so reporter uploads authenticate.
 - Upgraded the service container toolchain off end-of-life Go/Alpine and added a
   binary-mode vulnerability scan to CI.
+- Sensor registration and reset-code minting trim `sensor_id` and refuse a new
+  identity containing whitespace, control or non-printable characters (#48). Sensors
+  already enrolled under such an id keep working.
 
 ### Fixed
 - Fresh databases now create the `suppression_rules` table (migration runner runs
