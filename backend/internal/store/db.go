@@ -192,6 +192,9 @@ func (db *DB) migrate() error {
 	if err := db.ensureSensorReportTimeSchema(); err != nil {
 		return err
 	}
+	if err := db.ensureCollectionCounterSchema(); err != nil {
+		return err
+	}
 
 	return nil
 }
@@ -461,6 +464,9 @@ func (db *DB) applyInlineFallback() error {
 		return fmt.Errorf("ensure inline sensor lifecycle schema: %w", err)
 	}
 	if err := db.ensureSensorReportTimeSchema(); err != nil {
+		return err
+	}
+	if err := db.ensureCollectionCounterSchema(); err != nil {
 		return err
 	}
 	// Record the schema head so a successful inline build reports the same migration

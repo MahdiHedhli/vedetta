@@ -137,3 +137,42 @@ func TestCollectionCountersSchemaParity(t *testing.T) {
 		t.Fatalf("embedded schema:\n%s\nmigration 031:\n%s", got, want)
 	}
 }
+
+// Open must leave the table in place on both paths, like every other table the
+// binary owns, so that no reader or writer has to create it.
+func TestCollectionCountersTableExistsAfterOpen(t *testing.T) {
+	exists := func(db *DB) bool {
+		t.Helper()
+		var count int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='collection_source_counters'`).Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		return count == 1
+	}
+	t.Run("without migration files", func(t *testing.T) {
+		if !exists(openCounterDB(t, false)) {
+			t.Fatal("the embedded schema has no counters table")
+		}
+	})
+	t.Run("missing from an older database", func(t *testing.T) {
+		t.Setenv("VEDETTA_MIGRATIONS_DIR", findMigrationsDir(t))
+		path := filepath.Join(t.TempDir(), "older.db")
+		db, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(`DROP TABLE collection_source_counters`); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if db, err = Open(path); err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		if !exists(db) {
+			t.Fatal("reopening did not restore the counters table")
+		}
+	})
+}

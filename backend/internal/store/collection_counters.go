@@ -17,8 +17,16 @@ const maxCollectionCounter = int64(1)<<53 - 1
 // was not given exactly one disposition.
 var ErrCollectionCounterImbalance = errors.New("collection counters do not sum to received")
 
-// collectionCountersDDL mirrors migration 031 for installs without the SQL
-// migration directory. Keep the two in lockstep.
+// ensureCollectionCounterSchema mirrors migration 031 for binary-only installs
+// and repairs databases that previously started without the migration files.
+func (db *DB) ensureCollectionCounterSchema() error {
+	if _, err := db.Exec(collectionCountersDDL); err != nil {
+		return fmt.Errorf("ensure collection counter schema: %w", err)
+	}
+	return nil
+}
+
+// collectionCountersDDL must stay in lockstep with migration 031.
 const collectionCountersDDL = `CREATE TABLE IF NOT EXISTS collection_source_counters (
     source_id             TEXT PRIMARY KEY,
     received_total        INTEGER NOT NULL DEFAULT 0,
@@ -84,28 +92,25 @@ func (db *DB) AddCollectionCounters(ctx context.Context, sourceID string, delta 
 		return fmt.Errorf("%w: %s %+v", ErrCollectionCounterImbalance, sourceID, delta)
 	}
 	const limit = maxCollectionCounter
-	err := db.withCollectionCounters(ctx, func() error {
-		_, err := db.ExecContext(ctx, `
-			INSERT INTO collection_source_counters
-				(source_id, received_total, inserted_total, duplicate_total, rejected_total,
-				 merged_total, failed_total, truncated_total, last_reject_reason, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT(source_id) DO UPDATE SET
-				received_total  = MIN(received_total  + excluded.received_total, ?),
-				inserted_total  = MIN(inserted_total  + excluded.inserted_total, ?),
-				duplicate_total = MIN(duplicate_total + excluded.duplicate_total, ?),
-				rejected_total  = MIN(rejected_total  + excluded.rejected_total, ?),
-				merged_total    = MIN(merged_total    + excluded.merged_total, ?),
-				failed_total    = MIN(failed_total    + excluded.failed_total, ?),
-				truncated_total = MIN(truncated_total + excluded.truncated_total, ?),
-				last_reject_reason = CASE WHEN excluded.last_reject_reason <> ''
-					THEN excluded.last_reject_reason ELSE last_reject_reason END,
-				updated_at = excluded.updated_at`,
-			sourceID, delta.Received, delta.Inserted, delta.Duplicates, delta.Rejected,
-			delta.Merged, delta.Failed, delta.Truncated, delta.LastRejectReason, healthTime(at),
-			limit, limit, limit, limit, limit, limit, limit)
-		return err
-	})
+	_, err := db.ExecContext(ctx, `
+		INSERT INTO collection_source_counters
+			(source_id, received_total, inserted_total, duplicate_total, rejected_total,
+			 merged_total, failed_total, truncated_total, last_reject_reason, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(source_id) DO UPDATE SET
+			received_total  = MIN(received_total  + excluded.received_total, ?),
+			inserted_total  = MIN(inserted_total  + excluded.inserted_total, ?),
+			duplicate_total = MIN(duplicate_total + excluded.duplicate_total, ?),
+			rejected_total  = MIN(rejected_total  + excluded.rejected_total, ?),
+			merged_total    = MIN(merged_total    + excluded.merged_total, ?),
+			failed_total    = MIN(failed_total    + excluded.failed_total, ?),
+			truncated_total = MIN(truncated_total + excluded.truncated_total, ?),
+			last_reject_reason = CASE WHEN excluded.last_reject_reason <> ''
+				THEN excluded.last_reject_reason ELSE last_reject_reason END,
+			updated_at = excluded.updated_at`,
+		sourceID, delta.Received, delta.Inserted, delta.Duplicates, delta.Rejected,
+		delta.Merged, delta.Failed, delta.Truncated, delta.LastRejectReason, healthTime(at),
+		limit, limit, limit, limit, limit, limit, limit)
 	if err != nil {
 		return fmt.Errorf("add collection counters for %s: %w", sourceID, err)
 	}
@@ -125,31 +130,28 @@ func (db *DB) ApplyCollectionDropReport(ctx context.Context, sourceID string, re
 		report.CaptureDropped < 0 || report.CaptureDropped > maxCollectionCounter {
 		return fmt.Errorf("apply collection drop report for %s: value is out of range", sourceID)
 	}
-	err := db.withCollectionCounters(ctx, func() error {
-		// Every right-hand side reads the row as it was before this statement.
-		_, err := db.ExecContext(ctx, `
-			INSERT INTO collection_source_counters
-				(source_id, source_dropped_total, capture_dropped_total, source_epoch,
-				 source_dropped_seen, capture_dropped_seen, updated_at)
-			VALUES (?1, ?2, ?3, ?4, ?2, ?3, ?5)
-			ON CONFLICT(source_id) DO UPDATE SET
-				source_dropped_total = MIN(source_dropped_total + CASE
-					WHEN source_epoch <> excluded.source_epoch THEN excluded.source_dropped_seen
-					ELSE MAX(excluded.source_dropped_seen - source_dropped_seen, 0) END, ?6),
-				capture_dropped_total = MIN(capture_dropped_total + CASE
-					WHEN source_epoch <> excluded.source_epoch THEN excluded.capture_dropped_seen
-					ELSE MAX(excluded.capture_dropped_seen - capture_dropped_seen, 0) END, ?6),
-				source_dropped_seen = CASE
-					WHEN source_epoch <> excluded.source_epoch THEN excluded.source_dropped_seen
-					ELSE MAX(excluded.source_dropped_seen, source_dropped_seen) END,
-				capture_dropped_seen = CASE
-					WHEN source_epoch <> excluded.source_epoch THEN excluded.capture_dropped_seen
-					ELSE MAX(excluded.capture_dropped_seen, capture_dropped_seen) END,
-				source_epoch = excluded.source_epoch,
-				updated_at = excluded.updated_at`,
-			sourceID, report.SourceDropped, report.CaptureDropped, report.Epoch, healthTime(at), maxCollectionCounter)
-		return err
-	})
+	// Every right-hand side reads the row as it was before this statement.
+	_, err := db.ExecContext(ctx, `
+		INSERT INTO collection_source_counters
+			(source_id, source_dropped_total, capture_dropped_total, source_epoch,
+			 source_dropped_seen, capture_dropped_seen, updated_at)
+		VALUES (?1, ?2, ?3, ?4, ?2, ?3, ?5)
+		ON CONFLICT(source_id) DO UPDATE SET
+			source_dropped_total = MIN(source_dropped_total + CASE
+				WHEN source_epoch <> excluded.source_epoch THEN excluded.source_dropped_seen
+				ELSE MAX(excluded.source_dropped_seen - source_dropped_seen, 0) END, ?6),
+			capture_dropped_total = MIN(capture_dropped_total + CASE
+				WHEN source_epoch <> excluded.source_epoch THEN excluded.capture_dropped_seen
+				ELSE MAX(excluded.capture_dropped_seen - capture_dropped_seen, 0) END, ?6),
+			source_dropped_seen = CASE
+				WHEN source_epoch <> excluded.source_epoch THEN excluded.source_dropped_seen
+				ELSE MAX(excluded.source_dropped_seen, source_dropped_seen) END,
+			capture_dropped_seen = CASE
+				WHEN source_epoch <> excluded.source_epoch THEN excluded.capture_dropped_seen
+				ELSE MAX(excluded.capture_dropped_seen, capture_dropped_seen) END,
+			source_epoch = excluded.source_epoch,
+			updated_at = excluded.updated_at`,
+		sourceID, report.SourceDropped, report.CaptureDropped, report.Epoch, healthTime(at), maxCollectionCounter)
 	if err != nil {
 		return fmt.Errorf("apply collection drop report for %s: %w", sourceID, err)
 	}
@@ -158,45 +160,28 @@ func (db *DB) ApplyCollectionDropReport(ctx context.Context, sourceID string, re
 
 // ListCollectionCounters returns the totals of every source counted so far.
 func (db *DB) ListCollectionCounters(ctx context.Context) (map[string]CollectionCounters, error) {
-	var out map[string]CollectionCounters
-	err := db.withCollectionCounters(ctx, func() error {
-		out = map[string]CollectionCounters{}
-		rows, err := db.QueryContext(ctx, `
-			SELECT source_id, received_total, inserted_total, duplicate_total, rejected_total,
-			       merged_total, failed_total, truncated_total, source_dropped_total,
-			       capture_dropped_total, last_reject_reason
-			FROM collection_source_counters`)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var sourceID string
-			var counters CollectionCounters
-			if err := rows.Scan(&sourceID, &counters.Received, &counters.Inserted, &counters.Duplicates,
-				&counters.Rejected, &counters.Merged, &counters.Failed, &counters.Truncated,
-				&counters.SourceDropped, &counters.CaptureDropped, &counters.LastRejectReason); err != nil {
-				return err
-			}
-			out[sourceID] = counters
-		}
-		return rows.Err()
-	})
+	rows, err := db.QueryContext(ctx, `
+		SELECT source_id, received_total, inserted_total, duplicate_total, rejected_total,
+		       merged_total, failed_total, truncated_total, source_dropped_total,
+		       capture_dropped_total, last_reject_reason
+		FROM collection_source_counters`)
 	if err != nil {
 		return nil, fmt.Errorf("list collection counters: %w", err)
 	}
+	defer rows.Close()
+	out := map[string]CollectionCounters{}
+	for rows.Next() {
+		var sourceID string
+		var counters CollectionCounters
+		if err := rows.Scan(&sourceID, &counters.Received, &counters.Inserted, &counters.Duplicates,
+			&counters.Rejected, &counters.Merged, &counters.Failed, &counters.Truncated,
+			&counters.SourceDropped, &counters.CaptureDropped, &counters.LastRejectReason); err != nil {
+			return nil, fmt.Errorf("scan collection counters: %w", err)
+		}
+		out[sourceID] = counters
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list collection counters: %w", err)
+	}
 	return out, nil
-}
-
-// withCollectionCounters creates the table on first use when migration 031 was
-// not available to the installed binary, then runs the operation once more.
-func (db *DB) withCollectionCounters(ctx context.Context, operation func() error) error {
-	err := operation()
-	if err == nil || !strings.Contains(err.Error(), "no such table: collection_source_counters") {
-		return err
-	}
-	if _, err := db.ExecContext(ctx, collectionCountersDDL); err != nil {
-		return fmt.Errorf("create collection_source_counters: %w", err)
-	}
-	return operation()
 }
