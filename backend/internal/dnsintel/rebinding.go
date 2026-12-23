@@ -61,6 +61,10 @@ func (r *RebindingDetector) Check(domain, resolvedIP string) *RebindingResult {
 	if domain == "" || resolvedIP == "" {
 		return nil
 	}
+	// The first answer can be an alias, which says nothing about the address.
+	if net.ParseIP(resolvedIP) == nil {
+		return nil
+	}
 
 	// Determine if the resolved IP is private (RFC 1918 or link-local)
 	isPrivate := isPrivateIP(resolvedIP)

@@ -67,6 +67,15 @@ func TestRebindingDetector(t *testing.T) {
 			{"cdn.example", "198.51.100.7", time.Minute, false},
 			{"cdn.example", "2001:db8::7", time.Minute, false},
 		}},
+		{"benign: alias, then its private address", []rebindingStep{
+			{"nas.placeholder.example", "host.placeholder.example", 0, false},
+			{"nas.placeholder.example", privateAnswer, time.Second, false},
+		}},
+		{"positive: an alias in between does not hide the public answer", []rebindingStep{
+			{"rebind.example", publicAnswer, 0, false},
+			{"rebind.example", "alias.example", time.Second, false},
+			{"rebind.example", privateAnswer, time.Second, true},
+		}},
 		{"benign: internal name", []rebindingStep{
 			{"nas.placeholder.example", privateAnswer, 0, false},
 			{"nas.placeholder.example", "192.168.1.21", time.Minute, false},
