@@ -339,7 +339,9 @@ The heartbeat body is optional, at most 4 KiB, and answered with 204:
 
 Values are totals since the sensor process started, and `epoch` is 32 hexadecimal
 digits chosen at that start. Core adds only the growth since the last report and
-starts again from zero when the epoch changes. The report always applies to the
+starts again from zero when the epoch changes. `source_dropped` is the sum of the two
+`queue_dropped` values and `delivery_dropped`; `unpaired_evicted` is left out, because
+those records are still delivered. The report always applies to the
 authenticated sensor. An unusable report gets a 4xx answer, but the sensor still
 counts as online.
 

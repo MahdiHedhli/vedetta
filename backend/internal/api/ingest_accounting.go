@@ -153,13 +153,14 @@ func (s *Server) authenticatedSensorSource(r *http.Request) (string, bool) {
 
 var errInvalidSensorHealth = errors.New("invalid sensor health report")
 
+// sensorHealthReport holds what Core counts. The report also carries figures that
+// are not losses, such as records released before pairing, which are still delivered.
 type sensorHealthReport struct {
 	Health *struct {
 		Epoch string `json:"epoch"`
 		DNS   struct {
 			QueueDropped    uint64 `json:"queue_dropped"`
 			DeliveryDropped uint64 `json:"delivery_dropped"`
-			UnpairedEvicted uint64 `json:"unpaired_evicted"`
 		} `json:"dns"`
 		Hosts struct {
 			QueueDropped uint64 `json:"queue_dropped"`
@@ -200,7 +201,7 @@ func parseSensorHealth(raw []byte) (*store.CollectionDropReport, error) {
 		}
 		return int64(total), true
 	}
-	source, sourceOK := sum(health.DNS.QueueDropped, health.DNS.DeliveryDropped, health.DNS.UnpairedEvicted, health.Hosts.QueueDropped)
+	source, sourceOK := sum(health.DNS.QueueDropped, health.DNS.DeliveryDropped, health.Hosts.QueueDropped)
 	capture, captureOK := sum(health.Capture.KernelDropped, health.Capture.InterfaceDropped)
 	if !sourceOK || !captureOK {
 		return nil, errInvalidSensorHealth

@@ -425,15 +425,15 @@ func TestHeartbeatHealthDeltasSurviveEpochReset(t *testing.T) {
 		body            []byte
 		source, capture int64
 	}{
-		{heartbeatBody(epochA, 1, 2, 3, 4, 5, 6), 10, 11}, // first report counts in full
-		{heartbeatBody(epochA, 1, 2, 3, 4, 5, 6), 10, 11}, // a repeat adds nothing
-		{heartbeatBody(epochA, 2, 2, 3, 5, 5, 9), 12, 14}, // same epoch adds the difference
-		{heartbeatBody(epochA, 0, 0, 0, 0, 0, 0), 12, 14}, // going backwards is ignored
-		{heartbeatBody(epochA, 2, 2, 3, 6, 5, 9), 13, 14}, // ...and does not lower the baseline
-		{heartbeatBody(epochB, 3, 0, 0, 0, 0, 1), 16, 15}, // a restart counts from zero
-		{heartbeatBody(epochB, 3, 0, 0, 1, 0, 1), 17, 15}, // and then by difference
-		{[]byte(`{"health":null}`), 17, 15},               // absent report
-		{[]byte(`{"future":{"field":true}}`), 17, 15},     // unknown fields are ignored
+		{heartbeatBody(epochA, 1, 2, 3, 4, 5, 6), 7, 11},  // first report counts in full
+		{heartbeatBody(epochA, 1, 2, 3, 4, 5, 6), 7, 11},  // a repeat adds nothing
+		{heartbeatBody(epochA, 2, 2, 9, 5, 5, 9), 9, 14},  // the difference, without pairing evictions
+		{heartbeatBody(epochA, 0, 0, 0, 0, 0, 0), 9, 14},  // going backwards is ignored
+		{heartbeatBody(epochA, 2, 2, 9, 6, 5, 9), 10, 14}, // ...and does not lower the baseline
+		{heartbeatBody(epochB, 3, 0, 0, 0, 0, 1), 13, 15}, // a restart counts from zero
+		{heartbeatBody(epochB, 3, 0, 0, 1, 0, 1), 14, 15}, // and then by difference
+		{[]byte(`{"health":null}`), 14, 15},               // absent report
+		{[]byte(`{"future":{"field":true}}`), 14, 15},     // unknown fields are ignored
 	} {
 		if w := postRaw(router, "/api/v1/sensor/heartbeat", token, "sensor-epoch", step.body); w.Code != http.StatusNoContent {
 			t.Fatalf("step %d: %d %s", i, w.Code, w.Body.String())

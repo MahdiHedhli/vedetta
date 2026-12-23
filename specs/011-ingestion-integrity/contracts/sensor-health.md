@@ -28,7 +28,7 @@ does not know the body ignores it.
 | `dns.captured` | DNS records read from capture. Not a loss |
 | `dns.queue_dropped` | Dropped because the capture queue was full |
 | `dns.delivery_dropped` | Dropped because the delivery queue was full or delivery had stopped |
-| `dns.unpaired_evicted` | Released from the pairing buffer early because it was full |
+| `dns.unpaired_evicted` | Released from the pairing buffer early because it was full. Still delivered, only without its other half. Not a loss |
 | `hosts.queue_dropped` | Discovered hosts dropped because their queue was full |
 | `capture.supported` | Whether the platform reports capture statistics |
 | `capture.kernel_dropped`, `capture.interface_dropped` | Packets lost before the sensor could read them |
@@ -37,8 +37,7 @@ All counts are cumulative within an epoch.
 
 ## How Core counts
 
-- `source_dropped` = `queue_dropped` + `delivery_dropped` + `unpaired_evicted` +
-  `hosts.queue_dropped`
+- `source_dropped` = `dns.queue_dropped` + `dns.delivery_dropped` + `hosts.queue_dropped`
 - `capture_dropped` = `kernel_dropped` + `interface_dropped`
 
 For each of the two sums:
@@ -49,12 +48,11 @@ For each of the two sums:
 | New epoch | Adds the full value |
 | Same epoch, lower value | Ignores it |
 
-A repeated heartbeat is therefore counted once.
+A repeated heartbeat is therefore counted once. Core does not store `dns.captured` or
+`dns.unpaired_evicted`.
 
 ## Limits of this report
 
-- An evicted unpaired record is still delivered, only without its other half. This
-  makes `source_dropped` an upper bound on lost records.
 - Losses between the last heartbeat and a sensor stop are not reported.
 - With `supported: false`, zeros mean "not measured". Windows ETW is such a case.
 - The heartbeat still proves only that the process can reach Core. It does not make a
