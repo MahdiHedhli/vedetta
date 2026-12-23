@@ -19,6 +19,9 @@ export default defineConfig({
     environment: 'jsdom',
     setupFiles: './src/test/setup.js',
     restoreMocks: true,
+    // Since Vitest 4, restoreMocks only touches vi.spyOn spies. mockReset keeps
+    // vi.fn() implementations and queued results from leaking between tests.
+    mockReset: true,
     clearMocks: true,
   },
 });
