@@ -1,0 +1,104 @@
+name: Validation
+
+# Replays the synthetic fixtures through Core's real API, processor and database and
+# fails unless every listed case ran and passed. "go test ./..." in ci.yml runs the
+# same cases, but cannot tell a complete run from one that lost its fixtures. The
+# gate below can. Contract: specs/011-ingestion-integrity/contracts/fixture-manifest.md
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validation-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fixtures:
+    name: detection and intake fixtures
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      RESULTS: ${{ github.workspace }}/../validation-results
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: stable
+          cache-dependency-path: backend/go.sum
+      - name: Install Lua
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends lua5.4 lua5.1
+      - run: mkdir -p "$RESULTS"
+      - name: The gate refuses damaged runs
+        run: bash scripts/tests/validation-gate-test.sh
+      - name: Collector tests
+        run: |
+          set -o pipefail
+          lua5.4 collector/test/run_tests.lua | tee "$RESULTS/collector-transform.txt"
+          python3 collector/test/test_parser.py | tee "$RESULTS/collector-parser.txt"
+          # Fluent Bit embeds LuaJIT, which follows Lua 5.1.
+          lua5.1 collector/test/run_tests.lua
+      - name: Fixtures through Core
+        working-directory: backend
+        env:
+          VEDETTA_VALIDATION_REQUIRED: "1"
+          VEDETTA_VALIDATION_REPORT: ${{ env.RESULTS }}/report.json
+        run: |
+          if ! go test -count=1 -json ./internal/validation > "$RESULTS/go-test.json"; then
+            # The gate names every problem. This is the text of the failures.
+            python3 -c 'import json,sys; [print(json.loads(l).get("Output", ""), end="") for l in sys.stdin]' < "$RESULTS/go-test.json" | grep -v '^=== ' || true
+          fi
+      - name: Every case ran and passed
+        run: |
+          python3 scripts/tests/validation-report-gate.py \
+            --report "$RESULTS/report.json" --go-json "$RESULTS/go-test.json" \
+            --program "collector-transform=$RESULTS/collector-transform.txt" \
+            --program "collector-parser=$RESULTS/collector-parser.txt"
+
+  fuzz:
+    name: fuzz smoke (backend)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: stable
+          cache-dependency-path: backend/go.sum
+      - name: Every fuzz target for a few seconds
+        run: |
+          set -euo pipefail
+          listing="$(go test -list '^Fuzz' ./...)"
+          count=0
+          targets=()
+          # Each package prints its targets and then a line "ok <package> <time>".
+          while read -r first package _; do
+            case "$first" in
+              Fuzz*) targets+=("$first") ;;
+              ok)
+                for target in "${targets[@]}"; do
+                  echo "== $package $target"
+                  go test "$package" -run '^$' -fuzz "^${target}\$" -fuzztime 10s -fuzzminimizetime 10x < /dev/null
+                  count=$((count + 1))
+                done
+                targets=()
+                ;;
+            esac
+          done <<< "$listing"
+          if [ "$count" -eq 0 ]; then
+            echo "::error::no fuzz targets were found"
+            exit 1
+          fi
+          echo "$count fuzz targets ran"
