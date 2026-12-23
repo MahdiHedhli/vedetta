@@ -120,6 +120,18 @@ func (processor *Processor) ProcessBatch(ctx context.Context, envelopes []Ingres
 	return results
 }
 
+// RecordAccounting adds a processed batch to a source's cumulative counters, for
+// adapters that hold a processor but no database handle of their own.
+func (processor *Processor) RecordAccounting(ctx context.Context, sourceID string, accounting BatchAccounting, at time.Time) error {
+	counters, ok := processor.store.(interface {
+		AddCollectionCounters(context.Context, string, store.CollectionCounterDelta, time.Time) error
+	})
+	if !ok {
+		return errors.New("event store does not keep collection counters")
+	}
+	return counters.AddCollectionCounters(ctx, sourceID, accounting.CounterDelta(), at)
+}
+
 func (processor *Processor) processRecord(ctx context.Context, envelope IngressEnvelope) ProcessRecordResult {
 	now := processor.now().UTC()
 	event := envelope.Event

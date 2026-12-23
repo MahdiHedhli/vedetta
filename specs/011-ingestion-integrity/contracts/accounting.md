@@ -18,7 +18,8 @@ Each record in a request ends in exactly one of these:
 counted under one of the five.
 
 Counts describe deliveries. A batch that is retried is received again, and the part
-that was stored the first time counts as duplicate.
+that was stored the first time counts as duplicate. The AdGuard and Pi-hole pollers read a
+short overlap again on each poll. Records in it count again, as duplicate or rejected.
 
 ## Reject reasons
 
