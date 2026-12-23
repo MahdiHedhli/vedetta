@@ -64,16 +64,18 @@ clean-tokens:
 
 SIM := scripts/simulate/simulate
 
-# Build the simulator for the linux/arm64 (or amd64) backend container with CGO_ENABLED=1
-# (required for go-sqlite3). Uses the same golang:1.22-alpine + gcc/musl env as the backend builder
+# Build the simulator for the backend container with CGO_ENABLED=1 (required for go-sqlite3).
+# Uses the same golang:1.27-alpine + gcc/musl env as the backend builder (keep the two in step)
 # so that -real-context works and produces a fully functional binary that can query the current
-# local inventory and insert synthetic test events. Matches the running container platform.
+# local inventory and insert synthetic test events. GOARCH is left to the image: Docker runs it
+# on the host's own platform, which is also the backend container's, and the image's gcc cannot
+# cross-compile.
 $(SIM): scripts/simulate/main.go
 	docker run --rm \
 		-v $(CURDIR)/scripts/simulate:/src \
 		-w /src \
-		golang:1.22-alpine \
-		sh -c 'apk add --no-cache gcc musl-dev && CGO_ENABLED=1 GOOS=linux GOARCH=arm64 go build -o /src/simulate .'
+		golang:1.27-alpine \
+		sh -c 'apk add --no-cache gcc musl-dev && CGO_ENABLED=1 GOOS=linux go build -o /src/simulate .'
 
 simulate-fp: $(SIM)
 	docker cp $(SIM) vedetta-backend:/tmp/simulate
