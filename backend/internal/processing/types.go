@@ -5,9 +5,11 @@ package processing
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/vedetta-network/vedetta/backend/internal/models"
+	"github.com/vedetta-network/vedetta/backend/internal/store"
 	"github.com/vedetta-network/vedetta/backend/internal/threatintel"
 )
 
@@ -24,7 +26,108 @@ type ProcessRecordResult struct {
 	FindingIDs []string `json:"finding_ids"`
 	Inserted   bool     `json:"inserted"`
 	Duplicate  bool     `json:"duplicate"`
-	Err        error    `json:"-"`
+	// Rejected means that the event can never be stored as sent. It is a terminal
+	// disposition, distinct from Err, which a sender may retry.
+	Rejected     bool   `json:"rejected"`
+	RejectReason string `json:"reject_reason,omitempty"`
+	// TruncatedFields names what was shortened to its limit before storage.
+	TruncatedFields []string `json:"truncated_fields,omitempty"`
+	Err             error    `json:"-"`
+}
+
+// Reasons an event or a whole request is refused.
+const (
+	RejectDomainTooLong        = "domain_too_long"
+	RejectFieldTooLong         = "field_too_long"
+	RejectMetadataTooLarge     = "metadata_too_large"
+	RejectMissingClient        = "missing_client"
+	RejectMissingDomain        = "missing_domain"
+	RejectUnsupportedEventType = "unsupported_event_type"
+	RejectMissingEventIdentity = "missing_event_identity"
+	RejectMalformedRecord      = "malformed_record"
+	RejectRequestTooLarge      = "request_too_large"
+)
+
+// BatchAccounting gives every received record exactly one disposition:
+// Received = Inserted + Duplicates + Rejected + Merged + Failed. Truncated
+// counts stored events that were shortened and is not part of that sum.
+type BatchAccounting struct {
+	Received, Inserted, Duplicates, Rejected, Merged, Failed, Truncated int
+
+	RejectReasons    map[string]int
+	LastRejectReason string
+	FirstError       error
+}
+
+// AccountResults summarizes ProcessBatch results. Every ingestion adapter should
+// use it, so that a rejected event is never mistaken for a retryable failure.
+func AccountResults(results []ProcessRecordResult) BatchAccounting {
+	accounting := BatchAccounting{Received: len(results)}
+	for _, result := range results {
+		switch {
+		case result.Err != nil:
+			accounting.fail(result.Err)
+		case result.Rejected:
+			accounting.Reject(result.RejectReason, 1)
+		case result.Duplicate:
+			accounting.Duplicates++
+		case result.Inserted:
+			accounting.Inserted++
+			if len(result.TruncatedFields) > 0 {
+				accounting.Truncated++
+			}
+		default:
+			accounting.fail(errors.New("processor returned no disposition"))
+		}
+	}
+	return accounting
+}
+
+func (a *BatchAccounting) fail(err error) {
+	a.Failed++
+	if a.FirstError == nil {
+		a.FirstError = err
+	}
+}
+
+// Reject gives count already received records a terminal disposition.
+func (a *BatchAccounting) Reject(reason string, count int) {
+	if count <= 0 {
+		return
+	}
+	if a.RejectReasons == nil {
+		a.RejectReasons = map[string]int{}
+	}
+	a.Rejected += count
+	a.RejectReasons[reason] += count
+	a.LastRejectReason = reason
+}
+
+// AddDispositions adds the outcome of records that a already counts as received.
+func (a *BatchAccounting) AddDispositions(processed BatchAccounting) {
+	a.Inserted += processed.Inserted
+	a.Duplicates += processed.Duplicates
+	a.Merged += processed.Merged
+	a.Failed += processed.Failed
+	a.Truncated += processed.Truncated
+	for reason, count := range processed.RejectReasons {
+		a.Reject(reason, count)
+	}
+	if processed.LastRejectReason != "" {
+		a.LastRejectReason = processed.LastRejectReason
+	}
+	if a.FirstError == nil {
+		a.FirstError = processed.FirstError
+	}
+}
+
+// CounterDelta converts the accounting for store.DB.AddCollectionCounters.
+func (a BatchAccounting) CounterDelta() store.CollectionCounterDelta {
+	return store.CollectionCounterDelta{
+		Received: int64(a.Received), Inserted: int64(a.Inserted), Duplicates: int64(a.Duplicates),
+		Rejected: int64(a.Rejected), Merged: int64(a.Merged), Failed: int64(a.Failed),
+		Truncated: int64(a.Truncated), LastRejectReason: a.LastRejectReason,
+	}
 }
 
 // IdentityResolution is authoritative only when returned by the configured

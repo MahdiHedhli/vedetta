@@ -144,6 +144,9 @@ func (processor *Processor) processRecord(ctx context.Context, envelope IngressE
 		envelope.ReceivedAt = now
 	}
 	normalizeEvent(&event, envelope.ReceivedAt)
+	if !applyIngressBounds(&event, &envelope, &result) {
+		return result
+	}
 	// Core owns this pseudonym whenever a raw local source address is present.
 	// Never let a caller choose a forged grouping key, and replace legacy hashes
 	// derived from a shared fallback salt. A supplied hash is retained only when
