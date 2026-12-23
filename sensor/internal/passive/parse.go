@@ -49,7 +49,8 @@ func parseARP(packet gopacket.Packet) []netscan.DiscoveredHost {
 	if !ok {
 		return nil
 	}
-	if len(arp.SourceProtAddress) == 0 || len(arp.SourceHwAddress) == 0 {
+	// The packet states its own address lengths; only IPv4 over 6-byte MACs is usable.
+	if len(arp.SourceProtAddress) != net.IPv4len || len(arp.SourceHwAddress) != 6 {
 		return nil
 	}
 
@@ -215,10 +216,14 @@ func hostsFromMDNS(dns *layers.DNS, srcIP string) []netscan.DiscoveredHost {
 	for _, answer := range records {
 		switch answer.Type {
 		case layers.DNSTypeA, layers.DNSTypeAAAA:
-			ip := answer.IP.String()
-			if ip == "" || ip == "<nil>" {
+			want := net.IPv4len
+			if answer.Type == layers.DNSTypeAAAA {
+				want = net.IPv6len
+			}
+			if len(answer.IP) != want {
 				continue
 			}
+			ip := answer.IP.String()
 			name := trimDNSName(answer.Name)
 			key := name
 			if key == "" {
@@ -741,7 +746,7 @@ func sourceIP(packet gopacket.Packet) string {
 }
 
 func normalizeMAC(hw net.HardwareAddr) string {
-	if len(hw) == 0 {
+	if len(hw) != 6 {
 		return ""
 	}
 	return strings.ToUpper(hw.String())
