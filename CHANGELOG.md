@@ -23,6 +23,10 @@ Public-beta hardening. Highlights in flight:
   retries registration.
 - The UniFi collector's syslog parser again accepts CEF and single-digit-day
   lines; the collector's ingest credential is provisioned from a shared secret.
+- Core now accounts for every record it receives. Rows that were skipped or merged
+  silently are counted per source, returned to the sender, and shown in detection
+  health; oversized events are rejected individually, and an oversized request gets
+  a 413 instead of an "invalid JSON" error.
 
 ### Changed
 - The default `docker compose up` stack is Core + collector + frontend + telemetry

@@ -200,6 +200,58 @@ Removed sensor rows are identity tombstones. They remain in Core so a generic
 enrollment code can never reclaim a previously used sensor ID; reactivation
 requires an admin-minted reset code bound to that exact ID.
 
+Migration 031 adds `collection_source_counters`; see
+[Collection Accounting](#collection-accounting).
+
+## Collection Accounting
+
+`collection_source_health` describes a source's latest attempt.
+`collection_source_counters` keeps its cumulative totals, one row per source ID
+(`collector`, `sensor:<sensor_id>`), updated by the request that delivered the
+records.
+
+| Column | Meaning |
+|--------|---------|
+| `source_id` | Primary key, the same ID as in `collection_source_health` |
+| `received_total` | Records delivered to Core, redeliveries included |
+| `inserted_total` | Stored as new events |
+| `duplicate_total` | Already stored by an earlier delivery |
+| `rejected_total` | Refused for good; sending the record again cannot succeed |
+| `merged_total` | DNS query/response echoes folded into their partner event |
+| `failed_total` | Not processed because of a temporary problem; safe to send again |
+| `truncated_total` | Stored events that were shortened to a limit |
+| `source_dropped_total` | Records a sensor discarded before delivery |
+| `capture_dropped_total` | Packets the sensor's kernel or interface dropped |
+| `source_epoch`, `source_dropped_seen`, `capture_dropped_seen` | Last sensor report, kept so that only its growth is added |
+| `last_reject_reason` | Most recent reject reason |
+| `updated_at` | Last change |
+
+For every request, and so for every row, `received = inserted + duplicate +
+rejected + merged + failed`. `truncated` annotates stored events and is not part of
+the sum. A request that cannot be split into records (an oversized or undecodable
+body) counts as one record. Counters explain health and never decide it. If a
+counter write fails, Core logs it and still acknowledges the events it stored.
+
+### Event limits
+
+One record over a limit never affects the rest of its batch.
+
+| Field | Limit | Over the limit |
+|-------|-------|----------------|
+| Domain | 253 bytes, not counting a trailing dot | rejected, `domain_too_long` |
+| Event type, query type, addresses, DNS source, segment, country, observation ID, direction, response code | 64 bytes each | rejected, `field_too_long` |
+| Process name | 256 bytes | rejected, `field_too_long` |
+| DNS answers | 32 of 255 bytes | shortened |
+| DNS answer records | 16, with 255 bytes of data each | shortened |
+| Tags | 32 of 64 bytes | shortened |
+| `raw_log` | 8 KiB | shortened |
+| Metadata, after shortening | 64 KiB | rejected, `metadata_too_large` |
+
+A shortened event names the affected fields in
+`metadata._vedetta.source.truncated_fields`. The other reject reasons are
+`missing_client`, `missing_domain`, `unsupported_event_type`,
+`missing_event_identity`, `malformed_record`, and `request_too_large`.
+
 ## Storage
 
 ### Local Node (SQLite)
@@ -238,7 +290,7 @@ requires an admin-minted reset code bound to that exact ID.
 | `GET` | `/api/v1/finding-suppressions` | List active and inactive typed finding suppression rules |
 | `DELETE` | `/api/v1/finding-suppressions/{rule_id}` | Admin deactivate a rule and restore directly matched findings to actionable disposition |
 | `GET` | `/api/v1/findings/stats` | Current actionable priority, affected asset/source, and resolution counts (`affected_devices` is the compatibility field name) |
-| `GET` | `/api/v1/health/detection` | Collection and threat-feed freshness/error state |
+| `GET` | `/api/v1/health/detection` | Collection and threat-feed freshness/error state; each source carries cumulative `counters` |
 | `GET` | `/api/v1/devices` | List discovered devices |
 | `POST` | `/api/v1/devices/{id}/confirm` | Admin-confirm an identity evidence binding |
 | `POST` | `/api/v1/devices/merge` | Admin soft-merge duplicate device records |
@@ -246,6 +298,50 @@ requires an admin-minted reset code bound to that exact ID.
 | `GET` | `/api/v1/status` | Service health and version |
 | `POST` | `/api/v1/ingest` | Internal: receive normalized collector events; records need a timestamp or upstream ID and Core owns/namespaces stored event keys |
 | `POST` | `/api/v1/sensor/dns` | Receive DNS queries from sensor passive capture |
+| `POST` | `/api/v1/sensor/heartbeat` | Record sensor liveness and, optionally, the sensor's own drop counters |
+
+### Delivery Responses
+
+`POST /api/v1/sensor/dns` answers with the accounting of the request:
+
+```json
+{
+  "received": 6, "accepted": 3, "inserted": 2, "duplicates": 1,
+  "rejected": 2, "merged": 1, "truncated": 0,
+  "reject_reasons": {"missing_client": 1, "domain_too_long": 1}
+}
+```
+
+`accepted` is `inserted + duplicates`. Rejected rows do not change the 200 status,
+because sending them again cannot help. Processing stops after 12 seconds; a 500
+response adds `failed`, and the sender should repeat the whole request, since stored
+events come back as duplicates.
+
+`POST /api/v1/ingest` adds `truncated` and `reject_reasons` to its response. Its
+`rejected` value also includes `failed`, as it always has; the stored counters and
+`reject_reasons` keep the two apart. If nothing was accepted, the status is 422, or
+202 when at least one record was refused for an over-limit or unusable field.
+
+Core answers 413 with `"error": "request_too_large"` when a body is over 10 MiB on
+`/ingest` or 5 MiB on `/sensor/dns`, and when `/sensor/dns` carries more than 5,000
+queries. `/ingest` has no limit on the number of records.
+
+The heartbeat body is optional, at most 4 KiB, and answered with 204:
+
+```json
+{"health": {
+  "epoch": "00000000000000000000000000000001", "uptime_seconds": 60,
+  "dns": {"captured": 900, "queue_dropped": 0, "delivery_dropped": 0, "unpaired_evicted": 0},
+  "hosts": {"queue_dropped": 0},
+  "capture": {"supported": true, "kernel_dropped": 0, "interface_dropped": 0}
+}}
+```
+
+Values are totals since the sensor process started, and `epoch` is 32 hexadecimal
+digits chosen at that start. Core adds only the growth since the last report and
+starts again from zero when the epoch changes. The report always applies to the
+authenticated sensor. An unusable report gets a 4xx answer, but the sensor still
+counts as online.
 
 ### Event Query Parameters
 

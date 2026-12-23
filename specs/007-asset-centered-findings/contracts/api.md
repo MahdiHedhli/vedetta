@@ -100,3 +100,8 @@ A collector record without a timestamp is accepted only when it supplies an upst
 `missing_event_identity`. Each accepted event/evidence/finding mutation commits
 atomically. `POST /ingest` returns a retryable 5xx if processing an accepted record
 fails; already committed siblings deduplicate on retry and do not inflate findings.
+
+A record that Core refuses permanently, for example because a field is over its limit,
+is rejected rather than failed and does not make the response retryable. The response
+fields, limits, and reject reasons are listed in
+[`docs/schema.md`](../../../docs/schema.md#collection-accounting).
