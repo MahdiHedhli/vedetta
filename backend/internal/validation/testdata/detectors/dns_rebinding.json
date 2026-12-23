@@ -1,0 +1,104 @@
+{
+  "schema": 1,
+  "suite": "detector.dns_rebinding",
+  "defaults": {
+    "sensor_dns": {"client_ip": "192.0.2.10", "server_ip": "192.0.2.53", "query_type": "A", "source": "passive_capture"}
+  },
+  "cases": [
+    {
+      "id": "dns_rebinding.control.positive",
+      "class": "control_positive",
+      "origin": "sensor_dns",
+      "events": [
+        {"record": {"domain": "rebind.example", "answers": ["198.51.100.10"]}, "want": ["inserted"]},
+        {"at": [60], "record": {"domain": "rebind.example", "answers": ["@private-1"]}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 2, "duplicate": 0, "rejected": 0, "evidence": [{"detector": "dns_rebinding", "count": 1}], "findings": [{"detector": "dns_rebinding", "count": 1}]}
+    },
+    {
+      "id": "dns_rebinding.control.negative",
+      "class": "control_negative",
+      "origin": "sensor_dns",
+      "events": [
+        {"record": {"domain": "rebind.example", "answers": ["198.51.100.10"]}, "want": ["inserted"]},
+        {"at": [60], "record": {"domain": "rebind.example", "answers": ["198.51.100.11"]}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 2, "duplicate": 0, "rejected": 0, "findings": []}
+    },
+    {
+      "id": "dns_rebinding.positive",
+      "class": "positive",
+      "origin": "sensor_dns",
+      "note": "From a public IPv6 address to a private IPv4 address, with other traffic between. The next private answer is not a new change.",
+      "events": [
+        {"record": {"domain": "rebind.example", "answers": ["2001:db8::10"], "query_type": "AAAA"}, "want": ["inserted"]},
+        {"at": [30], "record": {"domain": "other.example", "answers": ["198.51.100.12"]}, "want": ["inserted"]},
+        {"at": [60], "record": {"domain": "rebind.example", "answers": ["@private-3"]}, "want": ["inserted"]},
+        {"at": [61], "record": {"domain": "rebind.example", "answers": ["@private-3"]}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 4, "duplicate": 0, "rejected": 0, "evidence": [{"detector": "dns_rebinding", "count": 1}], "findings": [{"detector": "dns_rebinding", "count": 1, "occurrences": 1}]}
+    },
+    {
+      "id": "dns_rebinding.negative",
+      "class": "negative",
+      "origin": "sensor_dns",
+      "note": "The public and the private answer are for different names.",
+      "events": [
+        {"record": {"domain": "rebind.example", "answers": ["198.51.100.10"]}, "want": ["inserted"]},
+        {"at": [60], "record": {"domain": "nas.example", "answers": ["@private-1"]}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 2, "duplicate": 0, "rejected": 0, "findings": []}
+    },
+    {
+      "id": "dns_rebinding.near_match",
+      "class": "near_match",
+      "origin": "sensor_dns",
+      "note": "A name that was private first, as with split-horizon DNS, and a public name that changes to an alias.",
+      "events": [
+        {"record": {"domain": "split.example", "answers": ["@private-1"]}, "want": ["inserted"]},
+        {"at": [60], "record": {"domain": "split.example", "answers": ["198.51.100.10"]}, "want": ["inserted"]},
+        {"at": [120], "record": {"domain": "split.example", "answers": ["@private-1"]}, "want": ["inserted"]},
+        {"at": [180], "record": {"domain": "alias.example", "answers": ["198.51.100.10"]}, "want": ["inserted"]},
+        {"at": [240], "record": {"domain": "alias.example", "answers": ["target.example"]}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 5, "duplicate": 0, "rejected": 0, "findings": []}
+    },
+    {
+      "id": "dns_rebinding.benign",
+      "class": "benign",
+      "origin": "sensor_dns",
+      "events": [
+        {"at": [0, 600], "record": {"domain": "nas.example", "answers": ["@private-1"]}, "want": ["inserted"]},
+        {"at": [60, 660], "record": {"domain": "www.example", "answers": ["198.51.100.10"]}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 4, "duplicate": 0, "rejected": 0, "findings": []}
+    },
+    {
+      "id": "dns_rebinding.allowlist",
+      "class": "allowlist",
+      "origin": "sensor_dns",
+      "note": "An operator rule covers this detector. That Core knows a vendor does not.",
+      "setup": {"allowlist": [{"domain": "rebind.example"}]},
+      "events": [
+        {"record": {"domain": "rebind.example", "answers": ["198.51.100.10"]}, "want": ["inserted"]},
+        {"at": [60], "record": {"domain": "rebind.example", "answers": ["@private-1"]}, "want": ["inserted"]},
+        {"at": [120], "record": {"domain": "{{vendor-2:host}}", "answers": ["198.51.100.10"]}, "want": ["inserted"]},
+        {"at": [180], "record": {"domain": "{{vendor-2:host}}", "answers": ["@private-1"]}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 4, "duplicate": 0, "rejected": 0, "evidence": [{"detector": "dns_rebinding", "count": 1}], "findings": [{"detector": "dns_rebinding", "count": 1}]}
+    },
+    {
+      "id": "dns_rebinding.suppression",
+      "class": "suppression",
+      "origin": "sensor_dns",
+      "setup": {"suppress": [{"domain": "rebind.example"}]},
+      "events": [
+        {"record": {"domain": "rebind.example", "answers": ["198.51.100.10"]}, "want": ["inserted"]},
+        {"at": [60], "record": {"domain": "rebind.example", "answers": ["@private-1"]}, "want": ["inserted"]},
+        {"at": [120], "record": {"domain": "other.example", "answers": ["198.51.100.10"]}, "want": ["inserted"]},
+        {"at": [180], "record": {"domain": "other.example", "answers": ["@private-1"]}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 4, "duplicate": 0, "rejected": 0, "evidence": [{"detector": "dns_rebinding", "count": 2}], "findings": [{"detector": "dns_rebinding", "count": 1}, {"detector": "dns_rebinding", "count": 1, "suppressed": true}]}
+    }
+  ]
+}

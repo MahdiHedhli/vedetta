@@ -1,0 +1,175 @@
+{
+  "schema": 1,
+  "total_cases": 96,
+  "suites": [
+    {
+      "id": "detector.beaconing",
+      "file": "detectors/beaconing.json",
+      "sha256": "d3f3d43ab860a031413998fcde0ddb932684342a63cb5d54ba175b9b4d5c0523",
+      "cases": 8,
+      "controls": [
+        "beaconing.control.positive",
+        "beaconing.control.negative"
+      ]
+    },
+    {
+      "id": "detector.dga",
+      "file": "detectors/dga.json",
+      "sha256": "b925a89a7823c9adbca77729c7917b1d8b1dc7aa10a23c7a140fe0f7e5467ccf",
+      "cases": 8,
+      "controls": [
+        "dga.control.positive",
+        "dga.control.negative"
+      ]
+    },
+    {
+      "id": "detector.dns_bypass",
+      "file": "detectors/dns_bypass.json",
+      "sha256": "5777993e10b9b819843a80febaeefd0e37a3cf12e4e67aa918bbbafdb4b1d5fd",
+      "cases": 8,
+      "controls": [
+        "dns_bypass.control.positive",
+        "dns_bypass.control.negative"
+      ]
+    },
+    {
+      "id": "detector.dns_rebinding",
+      "file": "detectors/dns_rebinding.json",
+      "sha256": "224ecdc447881d587c2a8207835153443435026063f8d2681c5c57cb09b1735c",
+      "cases": 8,
+      "controls": [
+        "dns_rebinding.control.positive",
+        "dns_rebinding.control.negative"
+      ]
+    },
+    {
+      "id": "detector.dns_tunnel",
+      "file": "detectors/dns_tunnel.json",
+      "sha256": "0e49907f25f833c162c4aaf2c71fb6b1cc4cec87916197a38bff76de8fd792c4",
+      "cases": 8,
+      "controls": [
+        "dns_tunnel.control.positive",
+        "dns_tunnel.control.negative"
+      ]
+    },
+    {
+      "id": "detector.firewall_first_seen",
+      "file": "detectors/firewall_first_seen.json",
+      "sha256": "985f425acb78baee52677c0dad8ce8318e1d96941b250f89b63eafe9cb552462",
+      "cases": 8,
+      "controls": [
+        "firewall_first_seen.control.positive",
+        "firewall_first_seen.control.negative"
+      ]
+    },
+    {
+      "id": "detector.ips",
+      "file": "detectors/ips.json",
+      "sha256": "e62e3cda4d5f952d92ee9162de5a8105ce858d6e84a9dcb7ca9df441df673396",
+      "cases": 8,
+      "controls": [
+        "ips.control.positive",
+        "ips.control.negative"
+      ]
+    },
+    {
+      "id": "detector.threat_intelligence",
+      "file": "detectors/threat_intelligence.json",
+      "sha256": "51c4806279aaf05134e03b3e19f72a51a51b92ec85ea7b8e26827fd6b0baaa64",
+      "cases": 9,
+      "controls": [
+        "threat_intelligence.control.positive",
+        "threat_intelligence.control.negative"
+      ]
+    },
+    {
+      "id": "scenario.attribution",
+      "file": "scenarios/attribution.json",
+      "sha256": "2cc198a09acc36ae2e63d7f8ac86c3296d3c16046dcc9f399c1850a10060d32d",
+      "cases": 6,
+      "controls": [
+        "attribution.control.positive",
+        "attribution.control.negative"
+      ]
+    },
+    {
+      "id": "scenario.collector",
+      "file": "scenarios/collector.json",
+      "sha256": "d41001634c5bf5c81bd87173ef80b7299d9095ceadfa71fe40427bfa48e0899b",
+      "cases": 9,
+      "controls": [
+        "collector.control.positive",
+        "collector.control.negative"
+      ]
+    },
+    {
+      "id": "scenario.replay",
+      "file": "scenarios/replay.json",
+      "sha256": "02121010523b5443a25bad2854531fd04ef4b1ef88d366f865244a4ec8af11dc",
+      "cases": 8,
+      "controls": [
+        "replay.control.positive",
+        "replay.control.negative"
+      ]
+    },
+    {
+      "id": "scenario.sensor",
+      "file": "scenarios/sensor.json",
+      "sha256": "3fe5d722c84a35813c7134d6f09f474c3ab6370681ce87c59c8e855c56fa47b6",
+      "cases": 8,
+      "controls": [
+        "sensor.control.positive",
+        "sensor.control.negative"
+      ]
+    }
+  ],
+  "external": [
+    {
+      "path": "specs/001-unifi-log-ingestion/corpus/inputs/cef.log",
+      "sha256": "51057040372db037b12604adbf878ab9be4cc522ec44db8ac031209759d6e7f1",
+      "lines": 5
+    },
+    {
+      "path": "specs/001-unifi-log-ingestion/corpus/inputs/iptables.log",
+      "sha256": "34ec5b88a19baf8cad974dcde1f4df2b8456e0d63cec57ad73ac5c6257ac0c2e",
+      "lines": 5
+    },
+    {
+      "path": "specs/001-unifi-log-ingestion/corpus/inputs/noise.log",
+      "sha256": "07ec984b5b93464cf6b7459561624c210beaeeebba54a20a57c826b7dacb10ef",
+      "lines": 7
+    },
+    {
+      "path": "specs/001-unifi-log-ingestion/corpus/inputs/wan_drops.log",
+      "sha256": "4a50fe06a74b0fb00edbe28977b3767fb2bcd7df053a7f33757ea8ce5ca0c91e",
+      "lines": 1482
+    },
+    {
+      "path": "specs/001-unifi-log-ingestion/corpus/expected/cef.expected.json",
+      "sha256": "d726acf7b62498be286c810e360c38cb39e9c65d794ff9cd4653b9f0cd982af5",
+      "lines": 5
+    },
+    {
+      "path": "specs/001-unifi-log-ingestion/corpus/expected/iptables.expected.json",
+      "sha256": "9109421d5979dffbec6c94c3b7ee378becfb963574a56bbd0d6ceebb68e3dbce",
+      "lines": 5
+    },
+    {
+      "path": "specs/001-unifi-log-ingestion/corpus/expected/noise.expected.json",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "lines": 0
+    }
+  ],
+  "programs": [
+    {
+      "id": "collector-transform",
+      "path": "collector/test/run_tests.lua",
+      "min_passes": 19
+    },
+    {
+      "id": "collector-parser",
+      "path": "collector/test/test_parser.py",
+      "min_passes": 4
+    }
+  ]
+}

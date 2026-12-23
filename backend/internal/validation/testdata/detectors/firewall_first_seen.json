@@ -1,0 +1,98 @@
+{
+  "schema": 1,
+  "suite": "detector.firewall_first_seen",
+  "defaults": {
+    "collector": {"event_type": "firewall_log", "source_ip": "192.0.2.45", "blocked": true, "action": "block", "protocol": "tcp", "src_ip": "192.0.2.45", "dst_ip": "203.0.113.10", "dst_port": 8443, "direction": "out", "rule": "IoT egress deny", "dialect": "cef"}
+  },
+  "cases": [
+    {
+      "id": "firewall_first_seen.control.positive",
+      "class": "control_positive",
+      "origin": "collector",
+      "note": "By design this detector gives evidence only. A finding needs another detector.",
+      "events": [
+        {"record": {}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 1, "duplicate": 0, "rejected": 0, "evidence": [{"detector": "firewall_first_seen", "count": 1}], "findings": []}
+    },
+    {
+      "id": "firewall_first_seen.control.negative",
+      "class": "control_negative",
+      "origin": "collector",
+      "events": [
+        {"record": {"blocked": false, "action": "allow"}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 1, "duplicate": 0, "rejected": 0, "findings": []}
+    },
+    {
+      "id": "firewall_first_seen.positive",
+      "class": "positive",
+      "origin": "collector",
+      "note": "A new destination, rule or source is a new block, and so is the first one again after more than 24 hours.",
+      "events": [
+        {"record": {}, "want": ["inserted"]},
+        {"at": [60], "record": {"dst_ip": "203.0.113.11"}, "want": ["inserted"]},
+        {"at": [120], "record": {"rule": "Guest egress deny"}, "want": ["inserted"]},
+        {"at": [180], "record": {"source_ip": "192.0.2.46", "src_ip": "192.0.2.46"}, "want": ["inserted"]},
+        {"at": [90000], "record": {}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 5, "duplicate": 0, "rejected": 0, "evidence": [{"detector": "firewall_first_seen", "count": 5}], "findings": []}
+    },
+    {
+      "id": "firewall_first_seen.negative",
+      "class": "negative",
+      "origin": "collector",
+      "events": [
+        {"record": {"blocked": false, "action": "allow"}, "want": ["inserted"]},
+        {"at": [60], "record": {"action": "accept", "blocked": false, "dst_port": 443}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 2, "duplicate": 0, "rejected": 0, "findings": []}
+    },
+    {
+      "id": "firewall_first_seen.near_match",
+      "class": "near_match",
+      "origin": "collector",
+      "note": "Only the first counts. Another port is the same source, destination and rule, and so is a repeat exactly 24 hours after the last.",
+      "events": [
+        {"record": {}, "want": ["inserted"]},
+        {"at": [60], "record": {"dst_port": 443}, "want": ["inserted"]},
+        {"at": [120], "record": {"src_port": 50001}, "want": ["inserted"]},
+        {"at": [86520], "record": {}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 4, "duplicate": 0, "rejected": 0, "evidence": [{"detector": "firewall_first_seen", "count": 1}], "findings": []}
+    },
+    {
+      "id": "firewall_first_seen.benign",
+      "class": "benign",
+      "origin": "collector",
+      "note": "The summary that the collector sends for ordinary scans from the internet.",
+      "events": [
+        {"record": {"source_ip": "", "src_ip": "", "dst_ip": "198.51.100.2", "direction": "in", "dialect": "iptables", "rollup": true, "count": 12, "rule": "WAN_LOCAL-default"}, "want": ["inserted"], "stored": {"tags": ["wan_scan_noise", "source:unifi", "fw:block", "dir:in", "whitelisted"]}}
+      ],
+      "expect": {"inserted": 1, "duplicate": 0, "rejected": 0, "findings": []}
+    },
+    {
+      "id": "firewall_first_seen.allowlist",
+      "class": "allowlist",
+      "origin": "collector",
+      "setup": {"allowlist": [{"source_ip": "192.0.2.45"}]},
+      "events": [
+        {"record": {}, "want": ["inserted"]},
+        {"at": [60], "record": {"source_ip": "192.0.2.46", "src_ip": "192.0.2.46"}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 2, "duplicate": 0, "rejected": 0, "evidence": [{"detector": "firewall_first_seen", "count": 1}], "findings": []}
+    },
+    {
+      "id": "firewall_first_seen.suppression",
+      "class": "suppression",
+      "origin": "collector",
+      "note": "The event is suppressed and its evidence is kept.",
+      "setup": {"suppress": [{"source_ip": "192.0.2.45"}]},
+      "events": [
+        {"record": {}, "want": ["inserted"], "stored": {"disposition": "suppressed"}},
+        {"at": [60], "record": {"source_ip": "192.0.2.46", "src_ip": "192.0.2.46"}, "want": ["inserted"], "stored": {"disposition": "active"}}
+      ],
+      "expect": {"inserted": 2, "duplicate": 0, "rejected": 0, "evidence": [{"detector": "firewall_first_seen", "count": 2}], "findings": []}
+    }
+  ]
+}

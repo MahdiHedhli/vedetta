@@ -1,0 +1,93 @@
+{
+  "schema": 1,
+  "suite": "detector.dns_bypass",
+  "defaults": {
+    "sensor_dns": {"client_ip": "192.0.2.10", "server_ip": "192.0.2.53", "query_type": "A", "source": "passive_capture"}
+  },
+  "cases": [
+    {
+      "id": "dns_bypass.control.positive",
+      "class": "control_positive",
+      "origin": "sensor_dns",
+      "events": [
+        {"record": {"domain": "{{doh-1}}"}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 1, "duplicate": 0, "rejected": 0, "evidence": [{"detector": "dns_bypass", "count": 1}], "findings": [{"detector": "dns_bypass", "count": 1}]}
+    },
+    {
+      "id": "dns_bypass.control.negative",
+      "class": "control_negative",
+      "origin": "sensor_dns",
+      "events": [
+        {"record": {"domain": "www.example", "answers": ["198.51.100.10"]}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 1, "duplicate": 0, "rejected": 0, "findings": []}
+    },
+    {
+      "id": "dns_bypass.positive",
+      "class": "positive",
+      "origin": "sensor_dns",
+      "note": "A name that resolves to a public resolver, and a host below a known DNS-over-HTTPS name.",
+      "events": [
+        {"record": {"domain": "resolver.example", "answers": ["@resolver-1"]}, "want": ["inserted"]},
+        {"at": [60], "record": {"domain": "{{doh-2:edge}}"}, "want": ["inserted"]},
+        {"at": [120], "record": {"domain": "quad.example", "answers": ["@resolver-3"]}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 3, "duplicate": 0, "rejected": 0, "evidence": [{"detector": "dns_bypass", "count": 3}], "findings": [{"detector": "dns_bypass", "count": 3}]}
+    },
+    {
+      "id": "dns_bypass.negative",
+      "class": "negative",
+      "origin": "sensor_dns",
+      "events": [
+        {"record": {"domain": "dns.example", "answers": ["192.0.2.53"]}, "want": ["inserted"]},
+        {"at": [60], "record": {"domain": "ns1.example", "answers": ["198.51.100.53"]}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 2, "duplicate": 0, "rejected": 0, "findings": []}
+    },
+    {
+      "id": "dns_bypass.near_match",
+      "class": "near_match",
+      "origin": "sensor_dns",
+      "note": "A known name in front of another domain, a name that only ends in the same letters, and an answer that contains a resolver address.",
+      "events": [
+        {"record": {"domain": "{{lookalike-1}}"}, "want": ["inserted"]},
+        {"at": [60], "record": {"domain": "{{lookalike-2}}"}, "want": ["inserted"]},
+        {"at": [120], "record": {"domain": "text.example", "answers": ["x@resolver-1"]}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 3, "duplicate": 0, "rejected": 0, "findings": []}
+    },
+    {
+      "id": "dns_bypass.benign",
+      "class": "benign",
+      "origin": "sensor_dns",
+      "events": [
+        {"record": {"domain": "mail.example", "query_type": "MX"}, "want": ["inserted"]},
+        {"at": [60], "record": {"domain": "printer.example", "answers": ["@private-2"]}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 2, "duplicate": 0, "rejected": 0, "findings": []}
+    },
+    {
+      "id": "dns_bypass.allowlist",
+      "class": "allowlist",
+      "origin": "sensor_dns",
+      "setup": {"allowlist": [{"domain": "{{doh-1}}"}]},
+      "events": [
+        {"record": {"domain": "{{doh-1}}"}, "want": ["inserted"]},
+        {"at": [60], "record": {"domain": "{{doh-2}}"}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 2, "duplicate": 0, "rejected": 0, "evidence": [{"detector": "dns_bypass", "count": 1}], "findings": [{"detector": "dns_bypass", "count": 1}]}
+    },
+    {
+      "id": "dns_bypass.suppression",
+      "class": "suppression",
+      "origin": "sensor_dns",
+      "setup": {"suppress": [{"domain": "{{doh-1}}"}]},
+      "events": [
+        {"record": {"domain": "{{doh-1}}"}, "want": ["inserted"]},
+        {"at": [60], "record": {"domain": "{{doh-2}}"}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 2, "duplicate": 0, "rejected": 0, "evidence": [{"detector": "dns_bypass", "count": 2}], "findings": [{"detector": "dns_bypass", "count": 1}, {"detector": "dns_bypass", "count": 1, "suppressed": true}]}
+    }
+  ]
+}

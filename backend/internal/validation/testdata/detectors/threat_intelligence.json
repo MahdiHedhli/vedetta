@@ -1,0 +1,113 @@
+{
+  "schema": 1,
+  "suite": "detector.threat_intelligence",
+  "defaults": {
+    "sensor_dns": {"client_ip": "192.0.2.10", "server_ip": "192.0.2.53", "query_type": "A", "source": "passive_capture"}
+  },
+  "cases": [
+    {
+      "id": "threat_intelligence.control.positive",
+      "class": "control_positive",
+      "origin": "sensor_dns",
+      "setup": {"indicators": [{"value": "c2-listed.example", "type": "domain", "source": "urlhaus", "tags": ["c2"]}]},
+      "events": [
+        {"record": {"domain": "c2-listed.example"}, "want": ["inserted"], "stored": {"match_type": "domain", "matched_indicator": "c2-listed.example"}}
+      ],
+      "expect": {"inserted": 1, "duplicate": 0, "rejected": 0, "evidence": [{"detector": "threat_intelligence", "count": 1}], "findings": [{"detector": "threat_intelligence", "count": 1}]}
+    },
+    {
+      "id": "threat_intelligence.control.negative",
+      "class": "control_negative",
+      "origin": "sensor_dns",
+      "setup": {"indicators": [{"value": "c2-listed.example", "type": "domain", "source": "urlhaus", "tags": ["c2"]}]},
+      "events": [
+        {"record": {"domain": "www.example"}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 1, "duplicate": 0, "rejected": 0, "findings": []}
+    },
+    {
+      "id": "threat_intelligence.positive",
+      "class": "positive",
+      "origin": "sensor_dns",
+      "note": "An address that is not the first answer, an alias, an address hint, and a host below an indicator that covers its whole domain.",
+      "setup": {"indicators": [{"value": "203.0.113.66", "type": "ipv4", "source": "urlhaus", "tags": ["c2"]}, {"value": "listed-alias.example", "type": "domain", "source": "urlhaus", "tags": ["c2"]}, {"value": "203.0.113.67", "type": "ipv4", "source": "urlhaus", "tags": ["c2"]}, {"value": "scoped.example", "type": "domain", "source": "urlhaus", "tags": ["c2", "indicator_scope:etld_plus_one"]}]},
+      "events": [
+        {"record": {"domain": "first.example", "answers": ["alias.example", "203.0.113.66"]}, "want": ["inserted"]},
+        {"at": [60], "record": {"domain": "second.example", "answers": ["listed-alias.example", "198.51.100.10"]}, "want": ["inserted"]},
+        {"at": [120], "record": {"domain": "third.example", "query_type": "HTTPS", "answer_records": [{"type": "HTTPS", "ttl": 300, "data": "1 . alpn=h2,h3 ipv4hint=203.0.113.67"}]}, "want": ["inserted"]},
+        {"at": [180], "record": {"domain": "host.scoped.example"}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 4, "duplicate": 0, "rejected": 0, "evidence": [{"detector": "threat_intelligence", "count": 4}], "findings": [{"detector": "threat_intelligence", "count": 4}]}
+    },
+    {
+      "id": "threat_intelligence.negative",
+      "class": "negative",
+      "origin": "sensor_dns",
+      "setup": {"indicators": [{"value": "c2-listed.example", "type": "domain", "source": "urlhaus", "tags": ["c2"]}, {"value": "203.0.113.66", "type": "ipv4", "source": "urlhaus", "tags": ["c2"]}]},
+      "events": [
+        {"record": {"domain": "www.example", "answers": ["198.51.100.10"]}, "want": ["inserted"]},
+        {"at": [60], "record": {"domain": "mail.example"}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 2, "duplicate": 0, "rejected": 0, "findings": []}
+    },
+    {
+      "id": "threat_intelligence.near_match",
+      "class": "near_match",
+      "origin": "sensor_dns",
+      "note": "A host below an indicator for one exact name, a longer name with the same ending, and an address that is the start of a listed one.",
+      "setup": {"indicators": [{"value": "c2-listed.example", "type": "domain", "source": "urlhaus", "tags": ["c2"]}, {"value": "203.0.113.66", "type": "ipv4", "source": "urlhaus", "tags": ["c2"]}]},
+      "events": [
+        {"record": {"domain": "sub.c2-listed.example"}, "want": ["inserted"]},
+        {"at": [60], "record": {"domain": "xc2-listed.example"}, "want": ["inserted"]},
+        {"at": [120], "record": {"domain": "www.example", "answers": ["203.0.113.6"]}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 3, "duplicate": 0, "rejected": 0, "findings": []}
+    },
+    {
+      "id": "threat_intelligence.near_match.community",
+      "class": "near_match",
+      "origin": "sensor_dns",
+      "note": "A match from the community feed alone is kept as evidence and creates no finding.",
+      "setup": {"indicators": [{"value": "c2-listed.example", "type": "domain", "source": "community", "tags": ["c2"]}]},
+      "events": [
+        {"record": {"domain": "c2-listed.example"}, "want": ["inserted"], "stored": {"tags": ["community_advisory"]}}
+      ],
+      "expect": {"inserted": 1, "duplicate": 0, "rejected": 0, "evidence": [{"detector": "threat_intelligence", "count": 1}], "findings": []}
+    },
+    {
+      "id": "threat_intelligence.benign",
+      "class": "benign",
+      "origin": "sensor_dns",
+      "setup": {"indicators": [{"value": "c2-listed.example", "type": "domain", "source": "urlhaus", "tags": ["c2"]}]},
+      "events": [
+        {"record": {"domain": "time.example"}, "want": ["inserted"]},
+        {"at": [60], "record": {"domain": "cdn.example", "answers": ["198.51.100.20"]}, "want": ["inserted"]},
+        {"at": [120], "record": {"domain": "{{vendor-1:host}}"}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 3, "duplicate": 0, "rejected": 0, "findings": []}
+    },
+    {
+      "id": "threat_intelligence.allowlist",
+      "class": "allowlist",
+      "origin": "sensor_dns",
+      "note": "Neither an operator rule nor a known vendor hides a listed indicator.",
+      "setup": {"indicators": [{"value": "c2-listed.example", "type": "domain", "source": "urlhaus", "tags": ["c2"]}, {"value": "{{vendor-1:listed}}", "type": "domain", "source": "urlhaus", "tags": ["c2"]}], "allowlist": [{"domain": "c2-listed.example"}]},
+      "events": [
+        {"record": {"domain": "c2-listed.example"}, "want": ["inserted"]},
+        {"at": [60], "record": {"domain": "{{vendor-1:listed}}"}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 2, "duplicate": 0, "rejected": 0, "evidence": [{"detector": "threat_intelligence", "count": 2}], "findings": [{"detector": "threat_intelligence", "count": 2}]}
+    },
+    {
+      "id": "threat_intelligence.suppression",
+      "class": "suppression",
+      "origin": "sensor_dns",
+      "setup": {"indicators": [{"value": "c2-listed.example", "type": "domain", "source": "urlhaus", "tags": ["c2"]}, {"value": "c2-other.example", "type": "domain", "source": "urlhaus", "tags": ["c2"]}], "suppress": [{"domain": "c2-listed.example"}]},
+      "events": [
+        {"record": {"domain": "c2-listed.example"}, "want": ["inserted"]},
+        {"at": [60], "record": {"domain": "c2-other.example"}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 2, "duplicate": 0, "rejected": 0, "evidence": [{"detector": "threat_intelligence", "count": 2}], "findings": [{"detector": "threat_intelligence", "count": 1}, {"detector": "threat_intelligence", "count": 1, "suppressed": true}]}
+    }
+  ]
+}

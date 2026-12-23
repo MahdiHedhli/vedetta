@@ -1,0 +1,94 @@
+{
+  "schema": 1,
+  "suite": "detector.dns_tunnel",
+  "defaults": {
+    "sensor_dns": {"client_ip": "192.0.2.10", "server_ip": "192.0.2.53", "query_type": "A", "source": "passive_capture"}
+  },
+  "cases": [
+    {
+      "id": "dns_tunnel.control.positive",
+      "class": "control_positive",
+      "origin": "sensor_dns",
+      "note": "A repeated pair of letters keeps the entropy low, so that only this detector can react.",
+      "events": [
+        {"record": {"domain": "anananananananananananananananananananananananananan.data.example"}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 1, "duplicate": 0, "rejected": 0, "evidence": [{"detector": "dns_tunnel", "count": 1}], "findings": [{"detector": "dns_tunnel", "count": 1}]}
+    },
+    {
+      "id": "dns_tunnel.control.negative",
+      "class": "control_negative",
+      "origin": "sensor_dns",
+      "events": [
+        {"record": {"domain": "api.data.example"}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 1, "duplicate": 0, "rejected": 0, "findings": []}
+    },
+    {
+      "id": "dns_tunnel.positive",
+      "class": "positive",
+      "origin": "sensor_dns",
+      "note": "The Base32 payload also looks generated.",
+      "events": [
+        {"record": {"domain": "mzxw6ytboi4dcmrtgq2tmnzyheztinjsgy3tqojqge2dgnbvgy3tqoi.t.example", "query_type": "TXT"}, "want": ["inserted"]},
+        {"at": [60], "record": {"domain": "anananananananananananananananananananananananananan.a.b.c.d.example", "query_type": "NULL"}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 2, "duplicate": 0, "rejected": 0, "evidence": [{"detector": "dga", "count": 1}, {"detector": "dns_tunnel", "count": 2}], "findings": [{"detector": "dga", "count": 1}, {"detector": "dns_tunnel", "count": 2}]}
+    },
+    {
+      "id": "dns_tunnel.negative",
+      "class": "negative",
+      "origin": "sensor_dns",
+      "note": "A TXT query and a deep name are not tunnels by themselves.",
+      "events": [
+        {"record": {"domain": "mail.data.example", "query_type": "TXT"}, "want": ["inserted"]},
+        {"at": [60], "record": {"domain": "printer-status.a.b.c.d.e.example"}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 2, "duplicate": 0, "rejected": 0, "findings": []}
+    },
+    {
+      "id": "dns_tunnel.near_match",
+      "class": "near_match",
+      "origin": "sensor_dns",
+      "note": "50 encoded bytes score 0.55 against a threshold of 0.60, and 52 are detected by the control. A label that is the registered name carries no payload.",
+      "events": [
+        {"record": {"domain": "ananananananananananananananananananananananananan.data.example"}, "want": ["inserted"]},
+        {"at": [60], "record": {"domain": "ananananananananananananananananananananananananan.example"}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 2, "duplicate": 0, "rejected": 0, "findings": []}
+    },
+    {
+      "id": "dns_tunnel.benign",
+      "class": "benign",
+      "origin": "sensor_dns",
+      "note": "A long readable host name, and a vendor whose names encode data.",
+      "events": [
+        {"record": {"domain": "build-artifacts-for-the-spring-release-of-the-workshop-site.data.example"}, "want": ["inserted"]},
+        {"at": [60], "record": {"domain": "{{vendor-2:anananananananananananananananananananananananananan}}"}, "want": ["inserted"], "stored": {"tags": ["known_good_context"]}}
+      ],
+      "expect": {"inserted": 2, "duplicate": 0, "rejected": 0, "findings": []}
+    },
+    {
+      "id": "dns_tunnel.allowlist",
+      "class": "allowlist",
+      "origin": "sensor_dns",
+      "setup": {"allowlist": [{"domain": "anananananananananananananananananananananananananan.data.example"}]},
+      "events": [
+        {"record": {"domain": "anananananananananananananananananananananananananan.data.example"}, "want": ["inserted"], "stored": {"tags": ["whitelisted"]}},
+        {"at": [60], "record": {"domain": "anananananananananananananananananananananananananan.sync.example"}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 2, "duplicate": 0, "rejected": 0, "evidence": [{"detector": "dns_tunnel", "count": 1}], "findings": [{"detector": "dns_tunnel", "count": 1}]}
+    },
+    {
+      "id": "dns_tunnel.suppression",
+      "class": "suppression",
+      "origin": "sensor_dns",
+      "setup": {"suppress": [{"domain": "anananananananananananananananananananananananananan.data.example"}]},
+      "events": [
+        {"record": {"domain": "anananananananananananananananananananananananananan.data.example"}, "want": ["inserted"], "stored": {"disposition": "suppressed"}},
+        {"at": [60], "record": {"domain": "anananananananananananananananananananananananananan.sync.example"}, "want": ["inserted"], "stored": {"disposition": "active"}}
+      ],
+      "expect": {"inserted": 2, "duplicate": 0, "rejected": 0, "evidence": [{"detector": "dns_tunnel", "count": 2}], "findings": [{"detector": "dns_tunnel", "count": 1}, {"detector": "dns_tunnel", "count": 1, "suppressed": true}]}
+    }
+  ]
+}

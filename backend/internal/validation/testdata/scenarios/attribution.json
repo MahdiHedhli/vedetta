@@ -1,0 +1,85 @@
+{
+  "schema": 1,
+  "suite": "scenario.attribution",
+  "recent": true,
+  "defaults": {
+    "sensor_dns": {"client_ip": "192.0.2.10", "server_ip": "192.0.2.53", "query_type": "A", "source": "passive_capture"},
+    "collector": {"event_type": "firewall_log", "source_ip": "192.0.2.45", "blocked": true, "action": "block", "protocol": "tcp", "src_ip": "192.0.2.45", "dst_ip": "203.0.113.10", "dst_port": 8443, "direction": "out", "rule": "IoT egress deny", "dialect": "cef"},
+    "adguard": {"client": "192.0.2.10", "question": {"name": "www.example", "type": "A", "class": "IN"}, "reason": "NotFilteredNotFound", "upstream": "192.0.2.53:53", "elapsedMs": "1.5"},
+    "unifi_rest": {"srcip": "192.0.2.45", "srcport": 51234, "dstip": "203.0.113.10", "dstport": 8443, "proto": "TCP", "msg": "Synthetic signature", "severity": 3}
+  },
+  "cases": [
+    {
+      "id": "attribution.control.positive",
+      "class": "control_positive",
+      "origin": "sensor_dns",
+      "setup": {"devices": [{"name": "first", "ip": "192.0.2.30", "mac": "00:00:5E:00:53:0A", "seen": [0, 1800]}]},
+      "events": [
+        {"at": [100], "record": {"domain": "at-100.example", "client_ip": "192.0.2.30"}, "want": ["inserted"], "owner": "first"}
+      ],
+      "expect": {"inserted": 1, "duplicate": 0, "rejected": 0, "findings": []}
+    },
+    {
+      "id": "attribution.control.negative",
+      "class": "control_negative",
+      "origin": "sensor_dns",
+      "setup": {"devices": [{"name": "first", "ip": "192.0.2.30", "mac": "00:00:5E:00:53:0A", "seen": [0, 1800]}]},
+      "events": [
+        {"at": [100], "record": {"domain": "www.example", "client_ip": "192.0.2.31"}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 1, "duplicate": 0, "rejected": 0, "findings": []}
+    },
+    {
+      "id": "attribution.address_handoff",
+      "class": "positive",
+      "origin": "sensor_dns",
+      "note": "The address moves from one device to another. Events arrive newest first, long after both, and belong to the device that had the address at their time.",
+      "setup": {"devices": [{"name": "first", "ip": "192.0.2.30", "mac": "00:00:5E:00:53:0A", "seen": [0, 1800]}, {"name": "second", "ip": "192.0.2.30", "mac": "00:00:5E:00:53:0B", "seen": [3600, 5400]}]},
+      "events": [
+        {"at": [5000], "record": {"domain": "at-5000.example", "client_ip": "192.0.2.30"}, "want": ["inserted"], "owner": "second"},
+        {"at": [3600], "record": {"domain": "at-3600.example", "client_ip": "192.0.2.30"}, "want": ["inserted"], "owner": "second"},
+        {"at": [3599], "record": {"domain": "at-3599.example", "client_ip": "192.0.2.30"}, "want": ["inserted"], "owner": "first"},
+        {"at": [1700], "record": {"domain": "at-1700.example", "client_ip": "192.0.2.30"}, "want": ["inserted"], "owner": "first"},
+        {"at": [100], "record": {"domain": "at-100.example", "client_ip": "192.0.2.30"}, "want": ["inserted"], "owner": "first"},
+        {"at": [-60], "record": {"domain": "at-before-60.example", "client_ip": "192.0.2.30"}, "want": ["inserted"]},
+        {"origin": "collector", "at": [1000], "record": {"source_ip": "192.0.2.30", "src_ip": "192.0.2.30", "blocked": false, "action": "allow"}, "want": ["inserted"], "owner": "first"},
+        {"origin": "adguard", "at": [900], "record": {"question": {"name": "late.example", "type": "A", "class": "IN"}, "client": "192.0.2.30"}, "want": ["inserted"], "owner": "first"}
+      ],
+      "expect": {"inserted": 8, "duplicate": 0, "rejected": 0, "findings": []}
+    },
+    {
+      "id": "attribution.two_sources",
+      "class": "positive",
+      "origin": "sensor_dns",
+      "note": "The sensor and AdGuard Home see the same exchange. Both observations are kept, and they support one finding for one device.",
+      "setup": {"devices": [{"name": "first", "ip": "192.0.2.30", "mac": "00:00:5E:00:53:0A", "seen": [0, 1800]}]},
+      "events": [
+        {"at": [100], "record": {"domain": "xk7qz9vw3jh5tn2r.example", "client_ip": "192.0.2.30", "answers": ["198.51.100.10"]}, "want": ["inserted"], "owner": "first"},
+        {"origin": "adguard", "at": [100], "record": {"question": {"name": "xk7qz9vw3jh5tn2r.example", "type": "A", "class": "IN"}, "client": "192.0.2.30", "answer": [{"type": "A", "value": "198.51.100.10", "ttl": 300}]}, "want": ["inserted"], "owner": "first"}
+      ],
+      "expect": {"inserted": 2, "duplicate": 0, "rejected": 0, "evidence": [{"detector": "dga", "count": 2}], "findings": [{"detector": "dga", "count": 1, "occurrences": 2}]}
+    },
+    {
+      "id": "attribution.forged_collector",
+      "class": "near_match",
+      "origin": "sensor_dns",
+      "note": "A record claims a device, an origin, verdicts and a grouping key. None of them is used, and the tag that Core does not own is kept.",
+      "setup": {"devices": [{"name": "first", "ip": "192.0.2.30", "mac": "00:00:5E:00:53:0A", "seen": [0, 1800]}]},
+      "events": [
+        {"origin": "collector", "at": [100], "record": {"blocked": false, "action": "allow", "_vedetta": {"origin": "forged"}, "source_hash": "forged", "device_id": "forged", "identity_confidence": 1, "identity_reason": "operator_confirmed_identity", "origin": "sensor_dns", "sensor_id": "sensor-placeholder-1", "disposition": "suppressed", "suppression_rule_id": "forged", "matched_indicator": "forged.example", "match_type": "domain", "outcome": "allowed", "anomaly_score": 1, "tags": ["known_bad", "c2", "beaconing", "whitelisted", "custom"], "mac_address": "00:00:5E:00:53:0A"}, "want": ["inserted"], "stored": {"disposition": "active", "suppression_rule_id": "", "matched_indicator": null, "match_type": null, "anomaly_score": 0, "tags": ["custom", "source:unifi", "fw:allow", "dir:out"], "outcome": "allowed", "_vedetta.origin": "collector", "_vedetta.source.caller_reserved_namespace": {"origin": "forged"}}},
+        {"origin": "collector", "at": [200], "record": {"source_hash": "forged", "device_id": "forged", "identity_confidence": 1, "identity_reason": "operator_confirmed_identity", "origin": "sensor_dns", "sensor_id": "sensor-placeholder-1", "disposition": "suppressed", "suppression_rule_id": "forged", "matched_indicator": "forged.example", "match_type": "domain", "outcome": "allowed", "anomaly_score": 1, "tags": ["known_bad", "c2", "beaconing", "whitelisted", "custom"], "mac_address": "00:00:5E:00:53:0A", "event_type": "anomaly", "domain": "www.example", "blocked": false, "action": null}, "want": ["inserted"], "stored": {"disposition": "active", "suppression_rule_id": "", "matched_indicator": null, "match_type": null, "anomaly_score": 0, "tags": ["custom"], "outcome": "observed"}}
+      ],
+      "expect": {"inserted": 2, "duplicate": 0, "rejected": 0, "findings": []}
+    },
+    {
+      "id": "attribution.forged_sensor",
+      "class": "near_match",
+      "origin": "sensor_dns",
+      "setup": {"devices": [{"name": "first", "ip": "192.0.2.30", "mac": "00:00:5E:00:53:0A", "seen": [0, 1800]}]},
+      "events": [
+        {"at": [100], "record": {"source_hash": "forged", "device_id": "forged", "identity_confidence": 1, "identity_reason": "operator_confirmed_identity", "origin": "sensor_dns", "sensor_id": "sensor-placeholder-1", "disposition": "suppressed", "suppression_rule_id": "forged", "matched_indicator": "forged.example", "match_type": "domain", "outcome": "allowed", "anomaly_score": 1, "tags": ["known_bad", "c2", "beaconing", "whitelisted", "custom"], "mac_address": "00:00:5E:00:53:0A", "domain": "www.example"}, "want": ["inserted"], "stored": {"disposition": "active", "suppression_rule_id": "", "matched_indicator": null, "match_type": null, "anomaly_score": 0, "tags": [], "outcome": "observed"}}
+      ],
+      "expect": {"inserted": 1, "duplicate": 0, "rejected": 0, "findings": []}
+    }
+  ]
+}

@@ -1,0 +1,94 @@
+{
+  "schema": 1,
+  "suite": "detector.ips",
+  "defaults": {
+    "unifi_rest": {"srcip": "192.0.2.45", "srcport": 51234, "dstip": "203.0.113.10", "dstport": 8443, "proto": "TCP", "msg": "Synthetic signature", "severity": 3},
+    "collector": {"event_type": "firewall_log", "source_ip": "192.0.2.45", "blocked": true, "action": "block", "protocol": "tcp", "src_ip": "192.0.2.45", "dst_ip": "203.0.113.10", "dst_port": 8443, "direction": "out", "rule": "IoT egress deny", "dialect": "cef"}
+  },
+  "cases": [
+    {
+      "id": "ips.control.positive",
+      "class": "control_positive",
+      "origin": "unifi_rest",
+      "events": [
+        {"record": {}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 1, "duplicate": 0, "rejected": 0, "evidence": [{"detector": "ips", "count": 1}, {"detector": "firewall_first_seen", "count": 1}], "findings": [{"detector": "ips", "count": 1}]}
+    },
+    {
+      "id": "ips.control.negative",
+      "class": "control_negative",
+      "origin": "unifi_rest",
+      "events": [
+        {"record": {"alarm": "firewall rule changed", "srcip": null, "dstip": null}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 1, "duplicate": 0, "rejected": 0, "findings": []}
+    },
+    {
+      "id": "ips.positive",
+      "class": "positive",
+      "origin": "unifi_rest",
+      "note": "Low severity, severity as a word, and no severity.",
+      "events": [
+        {"batch": "a", "record": {"severity": 1, "dstip": "203.0.113.21"}, "want": ["inserted"]},
+        {"at": [60], "batch": "a", "record": {"severity": "medium", "dstip": "203.0.113.22"}, "want": ["inserted"]},
+        {"at": [120], "batch": "a", "record": {"severity": null, "dstip": "203.0.113.23"}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 3, "duplicate": 0, "rejected": 0, "evidence": [{"detector": "ips", "count": 3}, {"detector": "firewall_first_seen", "count": 3}], "findings": [{"detector": "ips", "count": 3}]}
+    },
+    {
+      "id": "ips.negative",
+      "class": "negative",
+      "origin": "unifi_rest",
+      "note": "A controller alarm, and an ordinary firewall block from the collector.",
+      "events": [
+        {"record": {"alarm": "threat list updated", "srcip": null, "dstip": null}, "want": ["inserted"]},
+        {"origin": "collector", "at": [60], "record": {}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 2, "duplicate": 0, "rejected": 0, "evidence": [{"detector": "firewall_first_seen", "count": 1}], "findings": []}
+    },
+    {
+      "id": "ips.near_match",
+      "class": "near_match",
+      "origin": "collector",
+      "note": "The collector may not report intrusion events, whatever the record claims.",
+      "events": [
+        {"record": {"tags": ["ips"], "ips_severity": 3, "dialect": "rest", "anomaly_score": 1.0}, "want": ["inserted"], "stored": {"tags": ["source:unifi", "fw:block", "dir:out", "new_fw_block"]}},
+        {"at": [60], "record": {"tags": ["ips"], "ips_severity": 3, "dialect": "rest", "anomaly_score": 1.0, "event_type": "anomaly", "source_ip": "192.0.2.46"}, "want": ["inserted"], "stored": {"tags": [], "anomaly_score": 0}}
+      ],
+      "expect": {"inserted": 2, "duplicate": 0, "rejected": 0, "evidence": [{"detector": "firewall_first_seen", "count": 1}], "findings": []}
+    },
+    {
+      "id": "ips.benign",
+      "class": "benign",
+      "origin": "collector",
+      "events": [
+        {"record": {"blocked": false, "action": "allow"}, "want": ["inserted"]},
+        {"at": [60], "record": {"blocked": false, "action": "allow", "dst_port": 443}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 2, "duplicate": 0, "rejected": 0, "findings": []}
+    },
+    {
+      "id": "ips.allowlist",
+      "class": "allowlist",
+      "origin": "unifi_rest",
+      "note": "An allowlisted source does not hide an intrusion event. Only the supporting first-seen evidence is left out.",
+      "setup": {"allowlist": [{"source_ip": "192.0.2.45"}]},
+      "events": [
+        {"record": {}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 1, "duplicate": 0, "rejected": 0, "evidence": [{"detector": "ips", "count": 1}], "findings": [{"detector": "ips", "count": 1}]}
+    },
+    {
+      "id": "ips.suppression",
+      "class": "suppression",
+      "origin": "unifi_rest",
+      "setup": {"suppress": [{"source_ip": "192.0.2.45"}]},
+      "events": [
+        {"batch": "a", "record": {}, "want": ["inserted"]},
+        {"at": [60], "batch": "a", "record": {"srcip": "192.0.2.46"}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 2, "duplicate": 0, "rejected": 0, "evidence": [{"detector": "ips", "count": 2}, {"detector": "firewall_first_seen", "count": 2}], "findings": [{"detector": "ips", "count": 1}, {"detector": "ips", "count": 1, "suppressed": true}]}
+    }
+  ]
+}

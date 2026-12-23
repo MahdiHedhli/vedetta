@@ -1,0 +1,122 @@
+{
+  "schema": 1,
+  "suite": "scenario.replay",
+  "defaults": {
+    "sensor_dns": {"client_ip": "192.0.2.10", "server_ip": "192.0.2.53", "query_type": "A", "source": "passive_capture"},
+    "collector": {"event_type": "firewall_log", "source_ip": "192.0.2.45", "blocked": true, "action": "block", "protocol": "tcp", "src_ip": "192.0.2.45", "dst_ip": "203.0.113.10", "dst_port": 8443, "direction": "out", "rule": "IoT egress deny", "dialect": "cef"},
+    "adguard": {"client": "192.0.2.10", "question": {"name": "www.example", "type": "A", "class": "IN"}, "reason": "NotFilteredNotFound", "upstream": "192.0.2.53:53", "elapsedMs": "1.5"},
+    "unifi_rest": {"srcip": "192.0.2.45", "srcport": 51234, "dstip": "203.0.113.10", "dstport": 8443, "proto": "TCP", "msg": "Synthetic signature", "severity": 3}
+  },
+  "cases": [
+    {
+      "id": "replay.control.positive",
+      "class": "control_positive",
+      "origin": "sensor_dns",
+      "events": [
+        {"record": {"domain": "xk7qz9vw3jh5tn2r.example"}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 1, "duplicate": 0, "rejected": 0, "evidence": [{"detector": "dga", "count": 1}], "findings": [{"detector": "dga", "count": 1, "occurrences": 1}]}
+    },
+    {
+      "id": "replay.control.negative",
+      "class": "control_negative",
+      "origin": "sensor_dns",
+      "note": "The second delivery must not count as new.",
+      "driver": "restart",
+      "events": [
+        {"record": {"domain": "xk7qz9vw3jh5tn2r.example"}, "want": ["inserted", "duplicate"]}
+      ],
+      "expect": {"inserted": 1, "duplicate": 1, "rejected": 0, "evidence": [{"detector": "dga", "count": 1}], "findings": [{"detector": "dga", "count": 1, "occurrences": 1}]}
+    },
+    {
+      "id": "replay.restart",
+      "class": "positive",
+      "origin": "sensor_dns",
+      "note": "Every source replays everything to a restarted Core, which has lost its detector state.",
+      "driver": "restart",
+      "events": [
+        {"at": [0, 300, 600, 900, 1200, 1500, 1800, 2100, 2400], "record": {"domain": "checkin.example"}, "want": ["inserted", "duplicate"]},
+        {"at": [10], "batch": "a", "record": {"domain": "xk7qz9vw3jh5tn2r.example"}, "want": ["inserted", "duplicate"]},
+        {"at": [20], "batch": "a", "record": {"domain": "rebind.example", "answers": ["198.51.100.10"]}, "want": ["inserted", "duplicate"]},
+        {"at": [30], "batch": "a", "record": {"domain": "rebind.example", "answers": ["@private-1"]}, "want": ["inserted", "duplicate"]},
+        {"origin": "collector", "at": [40], "record": {}, "want": ["inserted", "duplicate"]},
+        {"origin": "adguard", "at": [50], "record": {"question": {"name": "qzvkx7w2mplt9rgh.example", "type": "A", "class": "IN"}}, "want": ["inserted", "duplicate"]},
+        {"origin": "unifi_rest", "at": [60], "record": {"dstip": "203.0.113.21"}, "want": ["inserted", "duplicate"]}
+      ],
+      "expect": {"inserted": 15, "duplicate": 15, "rejected": 0, "evidence": [{"detector": "beaconing", "count": 2}, {"detector": "dga", "count": 2}, {"detector": "dns_rebinding", "count": 1}, {"detector": "firewall_first_seen", "count": 2}, {"detector": "ips", "count": 1}], "findings": [{"detector": "beaconing", "count": 1, "occurrences": 2}, {"detector": "dga", "count": 2, "occurrences": 2}, {"detector": "dns_rebinding", "count": 1, "occurrences": 1}, {"detector": "ips", "count": 1, "occurrences": 1}]}
+    },
+    {
+      "id": "replay.mixed_sources",
+      "class": "positive",
+      "origin": "sensor_dns",
+      "note": "The counters of four sources add up over a restart.",
+      "driver": "restart",
+      "events": [
+        {"batch": "a", "record": {"domain": "one.example"}, "want": ["inserted", "duplicate"]},
+        {"batch": "a", "record": {"domain": "two.example", "client_ip": null}, "want": ["rejected:missing_client", "rejected:missing_client"]},
+        {"at": [5], "batch": "a", "record": {"domain": "echo.example", "direction": "query"}, "want": ["merged", "merged"]},
+        {"at": [5], "batch": "a", "record": {"domain": "echo.example", "direction": "response", "answers": ["198.51.100.10"]}, "want": ["inserted", "duplicate"]},
+        {"sensor": "sensor-placeholder-2", "record": {"domain": "one.example"}, "want": ["inserted", "duplicate"]},
+        {"origin": "collector", "at": [20], "batch": "c", "record": {"blocked": false, "action": "allow"}, "want": ["inserted", "duplicate"]},
+        {"origin": "collector", "batch": "c", "record": {"event_type": "unknown"}, "want": ["rejected:unsupported_event_type", "rejected:unsupported_event_type"]},
+        {"origin": "adguard", "at": [30], "batch": "g", "record": {"question": {"name": "three.example", "type": "A", "class": "IN"}}, "want": ["inserted", "duplicate"]},
+        {"origin": "adguard", "at": [31], "batch": "g", "record": {"question": {"name": "{{name-300}}", "type": "A", "class": "IN"}}, "want": ["rejected:domain_too_long", "rejected:domain_too_long"]}
+      ],
+      "expect": {"inserted": 5, "duplicate": 5, "rejected": 6, "merged": 2, "findings": []}
+    },
+    {
+      "id": "replay.partial_failure",
+      "class": "positive",
+      "origin": "sensor_dns",
+      "note": "Storage refuses one event of each batch. After the retry it is still a first-seen block, so the failed attempt left nothing in the detector.",
+      "driver": "storage_failure",
+      "events": [
+        {"batch": "a", "record": {"domain": "one.example"}, "want": ["inserted", "duplicate"]},
+        {"at": [1], "batch": "a", "record": {"domain": "xk7qz9vw3jh5tn2r.example"}, "want": ["failed", "inserted"]},
+        {"at": [2], "batch": "a", "record": {"domain": "two.example"}, "want": ["inserted", "duplicate"]},
+        {"origin": "collector", "at": [3], "batch": "c", "record": {}, "want": ["inserted", "duplicate"]},
+        {"origin": "collector", "at": [4], "batch": "c", "record": {"source_ip": "192.0.2.46", "src_ip": "192.0.2.46"}, "want": ["failed", "inserted"]}
+      ],
+      "expect": {"inserted": 5, "duplicate": 3, "rejected": 0, "failed": 2, "evidence": [{"detector": "dga", "count": 1}, {"detector": "firewall_first_seen", "count": 2}], "findings": [{"detector": "dga", "count": 1, "occurrences": 1}]}
+    },
+    {
+      "id": "replay.concurrent",
+      "class": "positive",
+      "origin": "sensor_dns",
+      "note": "Three deliveries of the same batch arrive at the same moment.",
+      "driver": "concurrent",
+      "events": [
+        {"at": [0, 300, 600, 900, 1200, 1500, 1800, 2100], "batch": "a", "record": {"domain": "checkin.example"}, "want": ["inserted", "duplicate", "duplicate"]},
+        {"at": [10], "batch": "a", "record": {"domain": "xk7qz9vw3jh5tn2r.example"}, "want": ["inserted", "duplicate", "duplicate"]},
+        {"origin": "collector", "at": [20], "batch": "c", "record": {}, "want": ["inserted", "duplicate", "duplicate"]},
+        {"origin": "collector", "at": [30], "batch": "c", "record": {"dst_ip": "203.0.113.11"}, "want": ["inserted", "duplicate", "duplicate"]}
+      ],
+      "expect": {"inserted": 11, "duplicate": 22, "rejected": 0, "evidence": [{"detector": "beaconing", "count": 1}, {"detector": "dga", "count": 1}, {"detector": "firewall_first_seen", "count": 2}], "findings": [{"detector": "beaconing", "count": 1, "occurrences": 1}, {"detector": "dga", "count": 1, "occurrences": 1}]}
+    },
+    {
+      "id": "replay.deadline",
+      "class": "positive",
+      "origin": "sensor_dns",
+      "note": "The request ends after five events. The retry stores the other four, and the rhythm over all nine is found.",
+      "driver": "deadline",
+      "events": [
+        {"at": [0, 300, 600, 900, 1200], "batch": "a", "record": {"domain": "checkin.example"}, "want": ["inserted", "duplicate"]},
+        {"at": [1500, 1800, 2100, 2400], "batch": "a", "record": {"domain": "checkin.example"}, "want": ["failed", "inserted"]}
+      ],
+      "expect": {"inserted": 9, "duplicate": 5, "rejected": 0, "failed": 4, "evidence": [{"detector": "beaconing", "count": 2}], "findings": [{"detector": "beaconing", "count": 1, "occurrences": 2}]}
+    },
+    {
+      "id": "replay.core_unavailable",
+      "class": "positive",
+      "origin": "sensor_dns",
+      "note": "The sender cannot connect, and delivers the same batches once Core is back.",
+      "driver": "core_unavailable",
+      "events": [
+        {"batch": "a", "record": {"domain": "one.example"}, "want": ["inserted"]},
+        {"at": [1], "batch": "a", "record": {"domain": "xk7qz9vw3jh5tn2r.example"}, "want": ["inserted"]},
+        {"origin": "collector", "at": [2], "record": {"blocked": false, "action": "allow"}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 3, "duplicate": 0, "rejected": 0, "evidence": [{"detector": "dga", "count": 1}], "findings": [{"detector": "dga", "count": 1}]}
+    }
+  ]
+}

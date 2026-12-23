@@ -1,0 +1,107 @@
+{
+  "schema": 1,
+  "suite": "scenario.sensor",
+  "defaults": {
+    "sensor_dns": {"client_ip": "192.0.2.10", "server_ip": "192.0.2.53", "query_type": "A", "source": "passive_capture"}
+  },
+  "cases": [
+    {
+      "id": "sensor.control.positive",
+      "class": "control_positive",
+      "origin": "sensor_dns",
+      "events": [
+        {"record": {"domain": "www.example"}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 1, "duplicate": 0, "rejected": 0, "findings": []}
+    },
+    {
+      "id": "sensor.control.negative",
+      "class": "control_negative",
+      "origin": "sensor_dns",
+      "events": [
+        {"record": {"domain": "www.example", "client_ip": null}, "want": ["rejected:missing_client"]}
+      ],
+      "expect": {"inserted": 0, "duplicate": 0, "rejected": 1, "findings": []}
+    },
+    {
+      "id": "sensor.query_response",
+      "class": "positive",
+      "origin": "sensor_dns",
+      "note": "A query joins its response, in either order and also without an answer. Another client, or a response after more than two seconds, stays separate.",
+      "events": [
+        {"at": [0], "batch": "a", "record": {"domain": "answer.example", "direction": "query", "client_ip": "192.0.2.11"}, "want": ["inserted"]},
+        {"at": [0], "batch": "a", "record": {"domain": "answer.example", "direction": "query"}, "want": ["merged"]},
+        {"at": [1], "batch": "a", "record": {"domain": "answer.example", "direction": "response", "answers": ["198.51.100.10"]}, "want": ["inserted"], "stored": {"resolved_ip": "198.51.100.10", "tags": ["deduplicated"]}},
+        {"at": [1], "batch": "a", "record": {"domain": "nxdomain.example", "direction": "response", "response_code": "NXDOMAIN"}, "want": ["inserted"], "stored": {"dns_response_code": "NXDOMAIN"}},
+        {"at": [0], "batch": "a", "record": {"domain": "nxdomain.example", "direction": "query"}, "want": ["merged"]},
+        {"at": [0], "batch": "a", "record": {"domain": "slow.example", "direction": "query"}, "want": ["inserted"]},
+        {"at": [3], "batch": "a", "record": {"domain": "slow.example", "direction": "response"}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 5, "duplicate": 0, "rejected": 0, "merged": 2, "findings": []}
+    },
+    {
+      "id": "sensor.cut_body",
+      "class": "near_match",
+      "origin": "sensor_dns",
+      "events": [
+        {"cut": "a", "want": ["rejected:malformed_record"]},
+        {"batch": "a", "record": {"domain": "one.example"}, "want": ["inserted"]},
+        {"at": [1], "batch": "a", "record": {"domain": "xk7qz9vw3jh5tn2r.example"}, "want": ["inserted"]},
+        {"at": [2], "batch": "a", "record": {"domain": "three.example"}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 3, "duplicate": 0, "rejected": 1, "evidence": [{"detector": "dga", "count": 1}], "findings": [{"detector": "dga", "count": 1}]}
+    },
+    {
+      "id": "sensor.malformed_neighbour",
+      "class": "near_match",
+      "origin": "sensor_dns",
+      "events": [
+        {"batch": "a", "record": {"domain": "first.example"}, "want": ["inserted"]},
+        {"batch": "a", "record": 42, "want": ["rejected:malformed_record"]},
+        {"batch": "a", "record": {"domain": "typed.example", "query_type": 7}, "want": ["rejected:malformed_record"]},
+        {"batch": "a", "record": {"domain": " "}, "want": ["rejected:missing_domain"]},
+        {"batch": "a", "record": {"domain": "x.example", "client_ip": null}, "want": ["rejected:missing_client"]},
+        {"at": [1], "batch": "a", "record": {"domain": "xk7qz9vw3jh5tn2r.example"}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 2, "duplicate": 0, "rejected": 4, "evidence": [{"detector": "dga", "count": 1}], "findings": [{"detector": "dga", "count": 1}]}
+    },
+    {
+      "id": "sensor.timestamps",
+      "class": "positive",
+      "origin": "sensor_dns",
+      "events": [
+        {"at": [1], "batch": "a", "record": {"domain": "millis.example"}, "want": ["inserted"]},
+        {"at": [2], "batch": "a", "record": {"domain": "seconds.example", "timestamp": 1780315202}, "want": ["inserted"]},
+        {"batch": "a", "record": {"domain": "future.example", "timestamp": 4070908800000}, "want": ["inserted"], "stored_at": "received"},
+        {"batch": "a", "record": {"domain": "past.example", "timestamp": 946684799}, "want": ["inserted"], "stored_at": "1999-12-31T23:59:59Z"}
+      ],
+      "expect": {"inserted": 4, "duplicate": 0, "rejected": 0, "findings": []}
+    },
+    {
+      "id": "sensor.oversize",
+      "class": "near_match",
+      "origin": "sensor_dns",
+      "events": [
+        {"batch": "a", "record": {"domain": "{{name-253}}"}, "want": ["inserted"]},
+        {"batch": "a", "record": {"domain": "{{name-254}}"}, "want": ["rejected:domain_too_long"]},
+        {"batch": "a", "record": {"domain": "process.example", "process": "{{text-257}}"}, "want": ["rejected:field_too_long"]},
+        {"batch": "a", "record": {"domain": "observation.example", "observation_id": "{{text-65}}"}, "want": ["rejected:field_too_long"]},
+        {"batch": "a", "record": {"domain": "answers.example", "answers": ["answer-0.example", "answer-1.example", "answer-2.example", "answer-3.example", "answer-4.example", "answer-5.example", "answer-6.example", "answer-7.example", "answer-8.example", "answer-9.example", "answer-10.example", "answer-11.example", "answer-12.example", "answer-13.example", "answer-14.example", "answer-15.example", "answer-16.example", "answer-17.example", "answer-18.example", "answer-19.example", "answer-20.example", "answer-21.example", "answer-22.example", "answer-23.example", "answer-24.example", "answer-25.example", "answer-26.example", "answer-27.example", "answer-28.example", "answer-29.example", "answer-30.example", "answer-31.example", "answer-32.example"]}, "want": ["inserted"], "stored": {"_vedetta.source.truncated_fields": ["dns_answers"]}},
+        {"record": {"domain": "{{name-254}}"}, "want": ["rejected:domain_too_long"]}
+      ],
+      "expect": {"inserted": 2, "duplicate": 0, "rejected": 4, "evidence": [{"detector": "dns_tunnel", "count": 1}], "findings": [{"detector": "dns_tunnel", "count": 1}]}
+    },
+    {
+      "id": "sensor.foreign_token",
+      "class": "negative",
+      "origin": "sensor_dns",
+      "note": "Requests with the credential of another sensor or of the collector are refused. The same observation from two sensors is two events.",
+      "driver": "foreign_token",
+      "events": [
+        {"record": {"domain": "www.example", "observation_id": "observation-1"}, "want": ["inserted"]},
+        {"sensor": "sensor-placeholder-2", "record": {"domain": "www.example", "observation_id": "observation-1"}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 2, "duplicate": 0, "rejected": 0, "findings": []}
+    }
+  ]
+}

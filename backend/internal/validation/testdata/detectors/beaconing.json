@@ -1,0 +1,101 @@
+{
+  "schema": 1,
+  "suite": "detector.beaconing",
+  "defaults": {
+    "sensor_dns": {"client_ip": "192.0.2.10", "server_ip": "192.0.2.53", "query_type": "A", "source": "passive_capture"}
+  },
+  "cases": [
+    {
+      "id": "beaconing.control.positive",
+      "class": "control_positive",
+      "origin": "sensor_dns",
+      "note": "Eight queries are the fewest that are judged.",
+      "events": [
+        {"at": [0, 300, 600, 900, 1200, 1500, 1800, 2100], "record": {"domain": "checkin.example"}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 8, "duplicate": 0, "rejected": 0, "evidence": [{"detector": "beaconing", "count": 1}], "findings": [{"detector": "beaconing", "count": 1}]}
+    },
+    {
+      "id": "beaconing.control.negative",
+      "class": "control_negative",
+      "origin": "sensor_dns",
+      "events": [
+        {"at": [0, 40, 900, 960, 2400, 2450, 5200, 5230], "record": {"domain": "checkin.example"}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 8, "duplicate": 0, "rejected": 0, "findings": []}
+    },
+    {
+      "id": "beaconing.positive",
+      "class": "positive",
+      "origin": "sensor_dns",
+      "note": "Intervals vary by a few seconds. The eighth, ninth and tenth query add to one finding.",
+      "events": [
+        {"at": [0, 295, 600, 905, 1198, 1500, 1803, 2100, 2396, 2700], "record": {"domain": "checkin.example"}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 10, "duplicate": 0, "rejected": 0, "evidence": [{"detector": "beaconing", "count": 3}], "findings": [{"detector": "beaconing", "count": 1, "occurrences": 3}]}
+    },
+    {
+      "id": "beaconing.negative",
+      "class": "negative",
+      "origin": "sensor_dns",
+      "events": [
+        {"at": [0, 300, 2000, 2100, 4100, 4150, 4900, 9000, 9100, 9700], "record": {"domain": "news.example"}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 10, "duplicate": 0, "rejected": 0, "findings": []}
+    },
+    {
+      "id": "beaconing.near_match",
+      "class": "near_match",
+      "origin": "sensor_dns",
+      "note": "Seven regular queries, a jitter of 20 percent, and a regular rhythm that exists only when two clients are mixed up.",
+      "events": [
+        {"at": [0, 300, 600, 900, 1200, 1500, 1800], "record": {"domain": "checkin.example"}, "want": ["inserted"]},
+        {"at": [0, 360, 600, 960, 1200, 1560, 1800, 2160, 2400, 2760], "record": {"domain": "jitter.example"}, "want": ["inserted"]},
+        {"at": [0], "record": {"domain": "shared.example", "client_ip": "192.0.2.10"}, "want": ["inserted"]},
+        {"at": [300], "record": {"domain": "shared.example", "client_ip": "192.0.2.11"}, "want": ["inserted"]},
+        {"at": [600], "record": {"domain": "shared.example", "client_ip": "192.0.2.10"}, "want": ["inserted"]},
+        {"at": [900], "record": {"domain": "shared.example", "client_ip": "192.0.2.11"}, "want": ["inserted"]},
+        {"at": [1200], "record": {"domain": "shared.example", "client_ip": "192.0.2.10"}, "want": ["inserted"]},
+        {"at": [1500], "record": {"domain": "shared.example", "client_ip": "192.0.2.11"}, "want": ["inserted"]},
+        {"at": [1800], "record": {"domain": "shared.example", "client_ip": "192.0.2.10"}, "want": ["inserted"]},
+        {"at": [2100], "record": {"domain": "shared.example", "client_ip": "192.0.2.11"}, "want": ["inserted"]},
+        {"at": [2400], "record": {"domain": "shared.example", "client_ip": "192.0.2.10"}, "want": ["inserted"]},
+        {"at": [2700], "record": {"domain": "shared.example", "client_ip": "192.0.2.11"}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 27, "duplicate": 0, "rejected": 0, "findings": []}
+    },
+    {
+      "id": "beaconing.benign",
+      "class": "benign",
+      "origin": "sensor_dns",
+      "note": "A vendor that Core knows checks for updates on a schedule. Mail is looked up in bursts.",
+      "events": [
+        {"at": [0, 300, 600, 900, 1200, 1500, 1800, 2100, 2400, 2700], "record": {"domain": "{{vendor-1:time}}"}, "want": ["inserted"]},
+        {"at": [0, 5, 700, 705, 711, 3000, 3002, 3600, 7000, 7100], "record": {"domain": "mail.example", "query_type": "MX"}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 20, "duplicate": 0, "rejected": 0, "findings": []}
+    },
+    {
+      "id": "beaconing.allowlist",
+      "class": "allowlist",
+      "origin": "sensor_dns",
+      "setup": {"allowlist": [{"domain": "checkin.example"}]},
+      "events": [
+        {"at": [0, 300, 600, 900, 1200, 1500, 1800, 2100, 2400], "record": {"domain": "checkin.example"}, "want": ["inserted"]},
+        {"at": [0, 300, 600, 900, 1200, 1500, 1800, 2100, 2400], "record": {"domain": "checkin2.example"}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 18, "duplicate": 0, "rejected": 0, "evidence": [{"detector": "beaconing", "count": 2}], "findings": [{"detector": "beaconing", "count": 1}]}
+    },
+    {
+      "id": "beaconing.suppression",
+      "class": "suppression",
+      "origin": "sensor_dns",
+      "setup": {"suppress": [{"domain": "checkin.example"}]},
+      "events": [
+        {"at": [0, 300, 600, 900, 1200, 1500, 1800, 2100], "record": {"domain": "checkin.example"}, "want": ["inserted"]},
+        {"at": [0, 300, 600, 900, 1200, 1500, 1800, 2100], "record": {"domain": "checkin2.example"}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 16, "duplicate": 0, "rejected": 0, "evidence": [{"detector": "beaconing", "count": 2}], "findings": [{"detector": "beaconing", "count": 1}, {"detector": "beaconing", "count": 1, "suppressed": true}]}
+    }
+  ]
+}

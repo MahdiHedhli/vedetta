@@ -1,0 +1,98 @@
+{
+  "schema": 1,
+  "suite": "detector.dga",
+  "defaults": {
+    "sensor_dns": {"client_ip": "192.0.2.10", "server_ip": "192.0.2.53", "query_type": "A", "source": "passive_capture"}
+  },
+  "cases": [
+    {
+      "id": "dga.control.positive",
+      "class": "control_positive",
+      "origin": "sensor_dns",
+      "events": [
+        {"record": {"domain": "xk7qz9vw3jh5tn2r.example"}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 1, "duplicate": 0, "rejected": 0, "evidence": [{"detector": "dga", "count": 1}], "findings": [{"detector": "dga", "count": 1}]}
+    },
+    {
+      "id": "dga.control.negative",
+      "class": "control_negative",
+      "origin": "sensor_dns",
+      "events": [
+        {"record": {"domain": "www.example"}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 1, "duplicate": 0, "rejected": 0, "findings": []}
+    },
+    {
+      "id": "dga.positive",
+      "class": "positive",
+      "origin": "sensor_dns",
+      "note": "Digits and letters, letters alone, and a generated label that is not the first one.",
+      "events": [
+        {"record": {"domain": "qzvkx7w2mplt9rgh.example"}, "want": ["inserted"]},
+        {"at": [60], "record": {"domain": "mxzkqwjvpbnt.example"}, "want": ["inserted"]},
+        {"at": [120], "record": {"domain": "www.wpfkzq8d3xv6bn.co.uk.example"}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 3, "duplicate": 0, "rejected": 0, "evidence": [{"detector": "dga", "count": 3}], "findings": [{"detector": "dga", "count": 3}]}
+    },
+    {
+      "id": "dga.negative",
+      "class": "negative",
+      "origin": "sensor_dns",
+      "note": "Long names made of words.",
+      "events": [
+        {"record": {"domain": "thunderstormwarningbulletin.example"}, "want": ["inserted"]},
+        {"at": [60], "record": {"domain": "photosynthesisworkshop.example"}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 2, "duplicate": 0, "rejected": 0, "findings": []}
+    },
+    {
+      "id": "dga.near_match",
+      "class": "near_match",
+      "origin": "sensor_dns",
+      "note": "Both long labels score 0.56 against a threshold of 0.65. The short one looks random, but is below the length that entropy says anything about.",
+      "events": [
+        {"record": {"domain": "k3v9x2q7w5.example"}, "want": ["inserted"]},
+        {"at": [60], "record": {"domain": "blackforestrhythmclub.example"}, "want": ["inserted"]},
+        {"at": [120], "record": {"domain": "kx7qz.example"}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 3, "duplicate": 0, "rejected": 0, "findings": []}
+    },
+    {
+      "id": "dga.benign",
+      "class": "benign",
+      "origin": "sensor_dns",
+      "note": "Ordinary names, and a generated-looking host of a vendor that Core knows.",
+      "events": [
+        {"record": {"domain": "static-assets-eu-west-14.cdn.example"}, "want": ["inserted"]},
+        {"at": [60], "record": {"domain": "img7.shop.example"}, "want": ["inserted"]},
+        {"at": [120], "record": {"domain": "{{vendor-1:tq9wzr4kxv7mhd2p}}"}, "want": ["inserted"], "stored": {"tags": ["known_good_context"]}}
+      ],
+      "expect": {"inserted": 3, "duplicate": 0, "rejected": 0, "findings": []}
+    },
+    {
+      "id": "dga.allowlist",
+      "class": "allowlist",
+      "origin": "sensor_dns",
+      "note": "The rule covers the exact name. A name below it is still detected.",
+      "setup": {"allowlist": [{"domain": "xk7qz9vw3jh5tn2r.example"}]},
+      "events": [
+        {"record": {"domain": "xk7qz9vw3jh5tn2r.example"}, "want": ["inserted"], "stored": {"tags": ["whitelisted"]}},
+        {"at": [60], "record": {"domain": "a.xk7qz9vw3jh5tn2r.example"}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 2, "duplicate": 0, "rejected": 0, "evidence": [{"detector": "dga", "count": 1}], "findings": [{"detector": "dga", "count": 1}]}
+    },
+    {
+      "id": "dga.suppression",
+      "class": "suppression",
+      "origin": "sensor_dns",
+      "note": "A suppressed finding is still recorded, and its neighbour stays active.",
+      "setup": {"suppress": [{"domain": "xk7qz9vw3jh5tn2r.example"}]},
+      "events": [
+        {"record": {"domain": "xk7qz9vw3jh5tn2r.example"}, "want": ["inserted"], "stored": {"disposition": "suppressed"}},
+        {"at": [60], "record": {"domain": "qzvkx7w2mplt9rgh.example"}, "want": ["inserted"], "stored": {"disposition": "active"}}
+      ],
+      "expect": {"inserted": 2, "duplicate": 0, "rejected": 0, "evidence": [{"detector": "dga", "count": 2}], "findings": [{"detector": "dga", "count": 1}, {"detector": "dga", "count": 1, "suppressed": true}]}
+    }
+  ]
+}

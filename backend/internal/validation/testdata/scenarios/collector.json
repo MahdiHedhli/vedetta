@@ -1,0 +1,128 @@
+{
+  "schema": 1,
+  "suite": "scenario.collector",
+  "defaults": {
+    "collector": {"event_type": "dns_query", "source_ip": "192.0.2.10", "dns_source": "pihole"}
+  },
+  "cases": [
+    {
+      "id": "collector.control.positive",
+      "class": "control_positive",
+      "origin": "collector",
+      "events": [
+        {"record": {"domain": "www.example"}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 1, "duplicate": 0, "rejected": 0, "findings": []}
+    },
+    {
+      "id": "collector.control.negative",
+      "class": "control_negative",
+      "origin": "collector",
+      "events": [
+        {"record": 42, "want": ["rejected:malformed_record"]}
+      ],
+      "expect": {"inserted": 0, "duplicate": 0, "rejected": 1, "findings": []}
+    },
+    {
+      "id": "collector.fragmented_pairs",
+      "class": "positive",
+      "origin": "collector",
+      "note": "Three overlapping chunks of time and record pairs, in every time format that Fluent Bit uses.",
+      "events": [
+        {"batch": "a", "pair": 1780315200.5, "record": {"domain": "pair-1.example", "event_id": "chunk-1"}, "want": ["inserted"], "stored_at": "2026-06-01T12:00:00.5Z"},
+        {"batch": "a", "pair": [1780315201, 250000000], "record": {"domain": "pair-2.example", "event_id": "chunk-2"}, "want": ["inserted"], "stored_at": "2026-06-01T12:00:01.25Z"},
+        {"batch": "b", "pair": [1780315201, 250000000], "record": {"domain": "pair-2.example", "event_id": "chunk-2"}, "want": ["duplicate"]},
+        {"batch": "b", "pair": {"sec": 1780315202, "nsec": 5000}, "record": {"domain": "pair-3.example", "event_id": "chunk-3"}, "want": ["inserted"], "stored_at": "2026-06-01T12:00:02.000005Z"},
+        {"batch": "b", "pair": "1780315203.75", "record": {"domain": "pair-4.example", "event_id": "chunk-4"}, "want": ["inserted"], "stored_at": "2026-06-01T12:00:03.75Z"},
+        {"batch": "c", "pair": "1780315203.75", "record": {"domain": "pair-4.example", "event_id": "chunk-4"}, "want": ["duplicate"]},
+        {"batch": "c", "pair": "2026-06-01T14:00:04+02:00", "record": {"domain": "pair-5.example", "event_id": "chunk-5"}, "want": ["inserted"], "stored_at": "2026-06-01T12:00:04Z"},
+        {"batch": "c", "pair": 1780315205, "record": {"domain": "pair-6.example", "event_id": "chunk-6"}, "want": ["inserted"], "stored_at": "2026-06-01T12:00:05Z"}
+      ],
+      "expect": {"inserted": 6, "duplicate": 2, "rejected": 0, "findings": []}
+    },
+    {
+      "id": "collector.cut_body",
+      "class": "near_match",
+      "origin": "collector",
+      "note": "A body that ends early stores nothing, not even its complete records. It counts as one rejected record, and the retry delivers all three.",
+      "events": [
+        {"cut": "a", "want": ["rejected:malformed_record"]},
+        {"batch": "a", "record": {"domain": "one.example"}, "want": ["inserted"]},
+        {"at": [1], "batch": "a", "record": {"domain": "xk7qz9vw3jh5tn2r.example"}, "want": ["inserted"]},
+        {"at": [2], "batch": "a", "record": {"domain": "three.example"}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 3, "duplicate": 0, "rejected": 1, "evidence": [{"detector": "dga", "count": 1}], "findings": [{"detector": "dga", "count": 1}]}
+    },
+    {
+      "id": "collector.malformed_neighbour",
+      "class": "near_match",
+      "origin": "collector",
+      "note": "Good records on both sides of eight bad ones are stored.",
+      "events": [
+        {"batch": "a", "record": {"domain": "first.example"}, "want": ["inserted"]},
+        {"batch": "a", "record": null, "want": ["rejected:malformed_record"]},
+        {"batch": "a", "record": 42, "want": ["rejected:malformed_record"]},
+        {"batch": "a", "record": "text", "want": ["rejected:malformed_record"]},
+        {"batch": "a", "record": [], "want": ["rejected:malformed_record"]},
+        {"batch": "a", "record": [1780315200, 42], "want": ["rejected:malformed_record"]},
+        {"batch": "a", "record": {"event_type": null}, "want": ["rejected:malformed_record"]},
+        {"batch": "a", "record": {"domain": "typed.example", "blocked": "yes"}, "want": ["rejected:malformed_record"]},
+        {"batch": "a", "record": {"domain": "other.example", "event_type": "unknown"}, "want": ["rejected:unsupported_event_type"]},
+        {"at": [1], "batch": "a", "record": {"domain": "xk7qz9vw3jh5tn2r.example"}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 2, "duplicate": 0, "rejected": 8, "evidence": [{"detector": "dga", "count": 1}], "findings": [{"detector": "dga", "count": 1}]}
+    },
+    {
+      "id": "collector.timestamps",
+      "class": "positive",
+      "origin": "collector",
+      "note": "Without a time, a record needs an ID, or a retry could not be told from a second event. Milliseconds in the place of seconds are refused, not stored in a wrong year.",
+      "events": [
+        {"at": [1], "batch": "a", "record": {"domain": "zulu.example"}, "want": ["inserted"]},
+        {"at": [2], "batch": "a", "record": {"domain": "offset.example", "timestamp": "2026-06-01T17:30:02+05:30"}, "want": ["inserted"]},
+        {"batch": "a", "record": {"domain": "west.example", "timestamp": "2026-06-01T04:00:03.123456-08:00"}, "want": ["inserted"], "stored_at": "2026-06-01T12:00:03.123456Z"},
+        {"batch": "a", "record": {"domain": "missing.example", "timestamp": null}, "want": ["inserted"], "stored_at": "received"},
+        {"batch": "a", "record": {"domain": "future.example", "timestamp": "2099-01-01T00:00:00Z"}, "want": ["inserted"], "stored_at": "received"},
+        {"batch": "a", "record": {"domain": "past.example", "timestamp": "1999-12-31T23:59:59Z"}, "want": ["inserted"], "stored_at": "1999-12-31T23:59:59Z"},
+        {"batch": "a", "record": {"domain": "nothing.example", "timestamp": null, "event_id": null}, "want": ["rejected:missing_event_identity"]},
+        {"batch": "a", "record": {"domain": "number.example", "timestamp": 1780315200}, "want": ["rejected:malformed_record"]},
+        {"batch": "a", "pair": 1780315200000, "record": {"domain": "millis.example"}, "want": ["rejected:malformed_record"]}
+      ],
+      "expect": {"inserted": 6, "duplicate": 0, "rejected": 3, "findings": []}
+    },
+    {
+      "id": "collector.oversize",
+      "class": "near_match",
+      "origin": "collector",
+      "note": "A record at the limit is stored, and its name is long enough for a tunnel. One byte more is refused. A batch with nothing else in it is acknowledged, so that the collector does not send it again.",
+      "events": [
+        {"batch": "a", "record": {"domain": "{{name-253}}"}, "want": ["inserted"]},
+        {"batch": "a", "record": {"domain": "{{name-254}}"}, "want": ["rejected:domain_too_long"]},
+        {"batch": "a", "record": {"domain": "type.example", "query_type": "{{text-65}}"}, "want": ["rejected:field_too_long"]},
+        {"batch": "a", "record": {"domain": "extra.example", "note": "{{text-70000}}"}, "want": ["rejected:metadata_too_large"]},
+        {"batch": "a", "record": {"domain": "log.example", "raw_log": "{{text-9000}}"}, "want": ["inserted"], "stored": {"_vedetta.source.truncated_fields": ["raw_log"]}},
+        {"record": {"domain": "{{name-254}}"}, "want": ["rejected:domain_too_long"]}
+      ],
+      "expect": {"inserted": 2, "duplicate": 0, "rejected": 4, "evidence": [{"detector": "dns_tunnel", "count": 1}], "findings": [{"detector": "dns_tunnel", "count": 1}]}
+    },
+    {
+      "id": "collector.corpus.cef",
+      "class": "positive",
+      "origin": "collector",
+      "note": "What the collector makes of the CEF corpus.",
+      "events": [
+        {"file": "specs/001-unifi-log-ingestion/corpus/expected/cef.expected.json", "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 5, "duplicate": 0, "rejected": 0, "evidence": [{"detector": "firewall_first_seen", "count": 3}], "findings": []}
+    },
+    {
+      "id": "collector.corpus.iptables",
+      "class": "positive",
+      "origin": "collector",
+      "events": [
+        {"file": "specs/001-unifi-log-ingestion/corpus/expected/iptables.expected.json", "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 5, "duplicate": 0, "rejected": 0, "evidence": [{"detector": "firewall_first_seen", "count": 3}], "findings": []}
+    }
+  ]
+}
