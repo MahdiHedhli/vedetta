@@ -34,8 +34,16 @@ kept and deleted together with their event.
 ## Use
 
 - Records are context for the operator.
+- Core looks up the targets and the `ipv4hint` and `ipv6hint` addresses of HTTPS and
+  SVCB records in threat intelligence, like any other answer. A response can hold
+  nothing else, and a listed target would otherwise go unseen. A value that is also in
+  `answers` is looked up once.
+- Only such a match counts. The records never reach the rebinding, bypass or beacon
+  detectors.
 - ECH, HTTP/3, CDN and alternate endpoints never affect a score, a finding or a
   priority. Ordinary sites publish them.
+- Core skips a record that is malformed, and a last value that the size limit may have
+  cut.
 - Service-binding data is not a statement about which address a device contacted.
 - Data comes from the network and is not trusted. Display it as text.
 

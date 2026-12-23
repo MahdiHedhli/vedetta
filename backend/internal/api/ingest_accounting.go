@@ -103,7 +103,8 @@ type sensorDNSQuery struct {
 	Answers       []string `json:"answers,omitempty"` // resolved destinations from sensor (for actionability)
 	Process       string   `json:"process,omitempty"` // originating process hint (if sensor has local visibility)
 
-	// AnswerRecords is typed context for display. It is never scored.
+	// AnswerRecords is typed context. Service-binding targets and address hints are
+	// looked up in threat intelligence; no detector reads any of it.
 	AnswerRecords    []dnsAnswerRecord `json:"answer_records,omitempty"`
 	AnswersTruncated bool              `json:"answers_truncated,omitempty"`
 }

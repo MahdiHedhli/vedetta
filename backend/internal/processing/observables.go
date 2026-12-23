@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/vedetta-network/vedetta/backend/internal/models"
 )
@@ -22,7 +23,8 @@ const (
 )
 
 // ExtractObservables returns every observable actually present in the event,
-// including every DNS answer rather than only Event.ResolvedIP.
+// including every DNS answer rather than only Event.ResolvedIP. Threat intelligence
+// and suppression use them; the DNS detectors look at the event itself.
 func ExtractObservables(event models.Event) []models.Observable {
 	meta := decodeObject(event.Metadata)
 	values := make([]models.Observable, 0, 8)
@@ -66,6 +68,17 @@ func ExtractObservables(event models.Event) []models.Observable {
 		add(ObservableProtocol, value)
 	}
 
+	// Last, so that nothing the event states directly is displaced. Other event
+	// types may carry the same key, but only a DNS response gives it this meaning.
+	if event.EventType == "dns_query" {
+		domain := normalizeObservable(ObservableDomain, event.Domain)
+		for _, value := range serviceBindingValues(meta["dns_answer_records"]) {
+			if normalizeObservable(ObservableDomain, value) != domain {
+				addAnswer(value)
+			}
+		}
+	}
+
 	seen := make(map[string]struct{}, len(values))
 	out := make([]models.Observable, 0, len(values))
 	for _, observable := range values {
@@ -75,6 +88,58 @@ func ExtractObservables(event models.Event) []models.Observable {
 		}
 		seen[key] = struct{}{}
 		out = append(out, observable)
+	}
+	return out
+}
+
+// serviceBindingValues returns the targets and address hints of the SVCB and HTTPS
+// records in a dns_answer_records list. A response can consist of these alone, and
+// then they are the only sign of where the client was sent. Anything that does not
+// have the expected form is skipped.
+func serviceBindingValues(value any) []string {
+	records, _ := value.([]any)
+	var out []string
+	for _, item := range records[:min(len(records), MaxAnswerRecords)] {
+		record, _ := item.(map[string]any)
+		kind, _ := record["type"].(string)
+		data, _ := record["data"].(string)
+		if strings.EqualFold(kind, "HTTPS") || strings.EqualFold(kind, "SVCB") {
+			out = append(out, parseServiceBinding(data)...)
+		}
+	}
+	return out
+}
+
+// parseServiceBinding reads "priority target key=value ...", where a list value is
+// separated by commas and may be quoted.
+func parseServiceBinding(data string) []string {
+	data, _ = truncateUTF8(data, MaxAnswerBytes)
+	if len(data) > MaxAnswerBytes-utf8.UTFMax {
+		// The text was probably cut here or at the source, and the start of an
+		// address can be another valid address. Keep only complete values.
+		data = data[:max(strings.LastIndexAny(data, " ,"), 0)]
+	}
+	fields := strings.Fields(data)
+	if len(fields) < 2 {
+		return nil
+	}
+	if _, err := strconv.ParseUint(fields[0], 10, 16); err != nil {
+		return nil
+	}
+	var out []string
+	if target := strings.TrimSuffix(fields[1], "."); target != "" && len(target) <= MaxDomainBytes {
+		out = append(out, target)
+	}
+	for _, field := range fields[2:] {
+		key, list, _ := strings.Cut(field, "=")
+		if key != "ipv4hint" && key != "ipv6hint" {
+			continue
+		}
+		for _, hint := range strings.Split(strings.Trim(list, `"`), ",") {
+			if net.ParseIP(hint) != nil && strings.Contains(hint, ":") == (key == "ipv6hint") {
+				out = append(out, hint)
+			}
+		}
 	}
 	return out
 }
