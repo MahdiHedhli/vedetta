@@ -380,6 +380,35 @@ func TestIngestMixedBatchIsolatesOversizeEvents(t *testing.T) {
 
 // An over-limit record stays over the limit on every redelivery, so a batch of
 // nothing else must be acknowledged rather than handed back to a retrying sender.
+// The rejected key of this one response includes failed records, for compatibility.
+// The failed key, the reasons, and the stored counters must keep the two apart.
+func TestIngestRejectedIncludesFailed(t *testing.T) {
+	srv, db := setupFileServer(t)
+	router := NewRouter(srv)
+	if _, err := db.Exec(`CREATE TRIGGER refuse_event BEFORE INSERT ON events
+		WHEN NEW.domain = 'broken.example' BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+	body, _ := json.Marshal([]any{
+		map[string]any{"event_id": "kept", "event_type": "dns_query", "domain": "kept.example"},
+		map[string]any{"event_id": "broken", "event_type": "dns_query", "domain": "broken.example"},
+		map[string]any{"event_id": "refused-1", "event_type": "dns_query", "domain": overLongDomain()},
+		map[string]any{"event_id": "refused-2", "event_type": "dns_query", "domain": overLongDomain()},
+	})
+	w := postRaw(router, "/api/v1/ingest", "", "", body)
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want a retryable 500: %s", w.Code, w.Body.String())
+	}
+	response := decodeBody(t, w)
+	wantFields(t, response, map[string]int{"received": 4, "accepted": 1, "rejected": 3, "failed": 1})
+	if got := fmt.Sprint(response["reject_reasons"]); got != "map[domain_too_long:2]" {
+		t.Errorf("reject_reasons = %s, want the two refused records only", got)
+	}
+	if row := readCounters(t, db, "collector"); row.rejected != 2 || row.failed != 1 {
+		t.Errorf("stored counters = %+v, want 2 rejected and 1 failed", row)
+	}
+}
+
 func TestIngestWhollyOversizeBatchIsNotRetryable(t *testing.T) {
 	srv, db := setupFileServer(t)
 	router := NewRouter(srv)

@@ -207,8 +207,8 @@ Migration 031 adds `collection_source_counters`; see
 
 `collection_source_health` describes a source's latest attempt.
 `collection_source_counters` keeps its cumulative totals, one row per source ID
-(`collector`, `sensor:<sensor_id>`), updated by the request that delivered the
-records.
+(`collector`, `sensor:<sensor_id>`, `adguard`, `pihole`), updated by the request or
+poll that delivered the records.
 
 | Column | Meaning |
 |--------|---------|
@@ -318,8 +318,11 @@ response adds `failed`, and the sender should repeat the whole request, since st
 events come back as duplicates.
 
 `POST /api/v1/ingest` adds `truncated` and `reject_reasons` to its response. Its
-`rejected` value also includes `failed`, as it always has; the stored counters and
-`reject_reasons` keep the two apart. If nothing was accepted, the status is 422, or
+`rejected` value has always been the sum of refused and failed records, and it still
+is: here `rejected` includes `failed`, so do not add the two. The number of refused
+records alone is `rejected - failed`, which is also the sum of `reject_reasons`. On
+`/sensor/dns` and in the stored counters, `rejected` never includes failed records.
+If nothing was accepted, the status is 422, or
 202 when at least one record was refused for an over-limit or unusable field.
 
 Core answers 413 with `"error": "request_too_large"` when a body is over 10 MiB on

@@ -64,8 +64,10 @@ Existing keys keep their names and meaning.
   `rejected`, `merged`, `truncated` and `reject_reasons`. Some of these are already
   present in some responses; they are now always present.
 - `POST /api/v1/ingest` adds `truncated` and `reject_reasons`. Its existing `rejected`
-  key also includes failed records, and that stays so for compatibility. Subtract
-  `failed` to get the disposition above.
+  key is `rejected` + `failed` in the terms above, and that stays so for compatibility.
+  Its `failed` key gives the failed records alone, so subtract it to get the refused
+  ones, which is also the sum of `reject_reasons`. No other response and no counter
+  mixes the two.
 
 `reject_reasons` is an object of reason to count, for example `{"missing_client": 2}`.
 

@@ -25,7 +25,7 @@
 #      snapshot intact. Always exit non-zero with the captured backend log.
 #
 # Rollback = restore the pre-upgrade snapshot, NOT run an older binary on the
-# migrated DB. Migrations 025–030 are forward-only; see
+# migrated DB. Migrations 025–031 are forward-only; see
 # docs/backup-restore-rollback.md.
 #
 # Usage:
