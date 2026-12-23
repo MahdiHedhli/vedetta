@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"crypto/subtle"
 	"encoding/csv"
 	"encoding/json"
@@ -2164,129 +2165,6 @@ func (s *Server) handleReplacePrimarySensor(w http.ResponseWriter, r *http.Reque
 	})
 }
 
-// deduplicateGatewayEchoes pairs the query and response packets emitted for one
-// lookup. The capture path preserves the original client and resolver on both,
-// so distinct clients (or resolvers) must never be collapsed. Current sensors
-// provide an explicit direction marker, which also lets an answerless NXDOMAIN or
-// NODATA response pair with its query. The answer-bearing heuristic is retained
-// only when both events are from a legacy sensor with no markers.
-func deduplicateGatewayEchoes(events []models.Event) []models.Event {
-	if len(events) <= 1 {
-		return events
-	}
-
-	hasAnswerData := func(event models.Event) bool {
-		if event.ResolvedIP != "" {
-			return true
-		}
-		metadata := map[string]any{}
-		if json.Unmarshal([]byte(event.Metadata), &metadata) != nil {
-			return false
-		}
-		answers, ok := metadata["dns_answers"].([]any)
-		return ok && len(answers) > 0
-	}
-	direction := func(event models.Event) string {
-		metadata := map[string]any{}
-		if json.Unmarshal([]byte(event.Metadata), &metadata) != nil {
-			return ""
-		}
-		value, _ := metadata["dns_direction"].(string)
-		switch strings.ToLower(strings.TrimSpace(value)) {
-		case "query":
-			return "query"
-		case "response":
-			return "response"
-		default:
-			return ""
-		}
-	}
-	sameLookup := func(a, b models.Event) bool {
-		if normalizeDNSName(a.Domain) != normalizeDNSName(b.Domain) ||
-			strings.ToUpper(strings.TrimSpace(a.QueryType)) != strings.ToUpper(strings.TrimSpace(b.QueryType)) ||
-			normalizeAddress(a.SourceIP) != normalizeAddress(b.SourceIP) ||
-			normalizeAddress(a.ServerIP) != normalizeAddress(b.ServerIP) {
-			return false
-		}
-		delta := a.Timestamp.Sub(b.Timestamp)
-		if delta < 0 {
-			delta = -delta
-		}
-		if delta > 2*time.Second {
-			return false
-		}
-		aDirection, bDirection := direction(a), direction(b)
-		if aDirection != "" || bDirection != "" {
-			return aDirection != "" && bDirection != "" && aDirection != bDirection
-		}
-		return hasAnswerData(a) != hasAnswerData(b)
-	}
-	mergeInto := func(kept *models.Event, other models.Event) {
-		if kept.ResolvedIP == "" {
-			kept.ResolvedIP = other.ResolvedIP
-		}
-		if kept.ServerIP == "" {
-			kept.ServerIP = other.ServerIP
-		}
-		merged := map[string]any{}
-		if other.Metadata != "" {
-			_ = json.Unmarshal([]byte(other.Metadata), &merged)
-		}
-		if kept.Metadata != "" {
-			keptMeta := map[string]any{}
-			if err := json.Unmarshal([]byte(kept.Metadata), &keptMeta); err == nil {
-				for key, value := range keptMeta {
-					merged[key] = value
-				}
-			}
-		}
-		if len(merged) > 0 {
-			if raw, err := json.Marshal(merged); err == nil {
-				kept.Metadata = string(raw)
-			}
-		}
-		for _, tag := range kept.Tags {
-			if tag == "deduplicated" {
-				return
-			}
-		}
-		kept.Tags = append(kept.Tags, "deduplicated")
-	}
-
-	used := make([]bool, len(events))
-	result := make([]models.Event, 0, len(events))
-	dedupCount := 0
-	for index := range events {
-		if used[index] {
-			continue
-		}
-		kept := events[index]
-		partner := -1
-		for candidate := index + 1; candidate < len(events); candidate++ {
-			if !used[candidate] && sameLookup(kept, events[candidate]) {
-				partner = candidate
-				break
-			}
-		}
-		if partner >= 0 {
-			used[partner] = true
-			other := events[partner]
-			if direction(other) == "response" || (direction(kept) == "" && hasAnswerData(other)) {
-				kept, other = other, kept
-			}
-			mergeInto(&kept, other)
-			dedupCount++
-		}
-		result = append(result, kept)
-	}
-
-	if dedupCount > 0 {
-		log.Printf("Deduplication: paired %d DNS query/response echoes", dedupCount)
-	}
-
-	return result
-}
-
 func (s *Server) handleSensorDNS(w http.ResponseWriter, r *http.Request) {
 	if s.DB == nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "database not available"})
@@ -2452,13 +2330,15 @@ func (s *Server) handleSensorDNS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Deduplicate gateway echoes before enrichment
+	// Deduplicate gateway echoes before enrichment, within the processing budget
+	ctx, cancel := context.WithTimeout(r.Context(), eventProcessingBudget)
+	defer cancel()
 	decoded := len(events)
 	events = deduplicateGatewayEchoes(events)
 	accounting.Merged = decoded - len(events)
 
 	// The authenticated sensor ID is part of the temporal identity context.
-	summary := s.processEvents(r.Context(), events, "sensor_dns", sensorID)
+	summary := s.processEvents(ctx, events, "sensor_dns", sensorID)
 	accounting.AddDispositions(summary.BatchAccounting)
 	if summary.Failed > 0 {
 		log.Printf("Sensor DNS processing failures: %d (first: %v)", summary.Failed, summary.FirstError)
