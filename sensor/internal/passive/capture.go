@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/pcap"
+	"github.com/vedetta-network/vedetta/sensor/internal/capstats"
 	"github.com/vedetta-network/vedetta/sensor/internal/netinfo"
 )
 
@@ -24,6 +25,7 @@ type Capturer struct {
 	filter  string
 	config  Config
 	handler *pcap.Handle
+	loss    capstats.Loss
 
 	mu     sync.Mutex
 	stopCh chan struct{}
@@ -80,12 +82,16 @@ func (c *Capturer) Start() error {
 		return fmt.Errorf("set BPF filter: %w", err)
 	}
 
+	c.loss.Attach(capstats.FromPCAP(handle))
 	c.handler = handle
 	c.run = true
 	go c.loop()
 	log.Printf("passive: discovery capture started on interface %s with filter %q", c.iface, c.filter)
 	return nil
 }
+
+// CaptureLoss returns the packets lost before this capturer could read them.
+func (c *Capturer) CaptureLoss() capstats.Totals { return c.loss.Totals() }
 
 // Interface returns the active capture interface.
 func (c *Capturer) Interface() string {
@@ -106,6 +112,7 @@ func (c *Capturer) Stop() {
 
 	c.mu.Lock()
 	if c.handler != nil {
+		c.loss.Detach() // the counters must not be read once the handle is closed
 		c.handler.Close()
 		c.handler = nil
 	}

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/0xrawsec/golang-etw/etw"
+	"github.com/vedetta-network/vedetta/sensor/internal/capstats"
 )
 
 const etwSessionName = "VedettaDnsCapture"
@@ -113,6 +114,10 @@ func (c *Capturer) run() {
 		}
 	}
 }
+
+// CaptureLoss mirrors the libpcap backend. ETW exposes no per-consumer loss
+// counter here, so the result is always unsupported.
+func (c *Capturer) CaptureLoss() capstats.Totals { return capstats.Totals{} }
 
 // Interface returns a descriptive source name (ETW has no NIC binding).
 func (c *Capturer) Interface() string {

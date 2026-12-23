@@ -331,9 +331,14 @@ func (c *CoreClient) FetchWork(ctx context.Context) (*WorkResponse, error) {
 
 // Heartbeat reports that the sensor process can reach Core without draining the
 // scan-work queue. Capture health remains based on successfully persisted event
-// batches; this endpoint is only a process-reachability signal.
-func (c *CoreClient) Heartbeat(ctx context.Context) error {
-	return c.doJSON(ctx, http.MethodPost, "/api/v1/sensor/heartbeat", nil, nil, false)
+// batches; this endpoint is only a process-reachability signal. An optional health
+// report carries loss counters; Cores that predate it ignore the request body.
+func (c *CoreClient) Heartbeat(ctx context.Context, health ...SensorHealth) error {
+	var body any // stays an untyped nil, and so an empty request body, without a report
+	if len(health) > 0 {
+		body = heartbeatRequest{Health: health[0]}
+	}
+	return c.doJSON(ctx, http.MethodPost, "/api/v1/sensor/heartbeat", body, nil, false)
 }
 
 // AuthCheck validates the configured sensor bearer and its sensor-ID binding without

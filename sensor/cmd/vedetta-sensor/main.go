@@ -400,6 +400,7 @@ type sensorRun struct {
 	wg                 sync.WaitGroup
 	droppedDNS         atomic.Int64
 	droppedHosts       atomic.Int64
+	counters           sensorCounters
 	// registrationConfirmed means this process received a successful Register
 	// response. A token file alone is not proof that Core still accepts the identity.
 	registrationConfirmed atomic.Bool
@@ -557,6 +558,7 @@ func (r *sensorRun) startCaptures() {
 			BatchSize:    100,
 			BatchTimeout: 10 * time.Second,
 			OnQuery: func(q dnscap.Query) {
+				r.counters.dnsCaptured.Add(1)
 				select {
 				case r.dnsQueries <- q:
 				default:
@@ -580,6 +582,7 @@ func (r *sensorRun) startCaptures() {
 				defer r.wg.Done()
 				cfg := productionDNSPushConfig
 				cfg.OnAuthorizationError = r.authorizationRejected
+				cfg.Loss = &r.counters.dnsLoss
 				pushDNSQueriesWithConfig(r.core, r.dnsQueries, cfg)
 			}()
 		}
@@ -849,7 +852,7 @@ func (r *sensorRun) heartbeatLoop(ctx context.Context) {
 		select {
 		case <-ticker.C:
 			// Fetching work is not a heartbeat: it drains queued scans.
-			if err := r.core.Heartbeat(ctx); err != nil && ctx.Err() == nil {
+			if err := r.core.Heartbeat(ctx, r.healthReport()); err != nil && ctx.Err() == nil {
 				if client.IsAuthorizationError(err) {
 					r.authorizationRejected(err)
 				} else {
@@ -1279,6 +1282,7 @@ type dnsPushConfig struct {
 	AttemptTimeout       time.Duration
 	ShutdownFlushLimit   time.Duration
 	OnAuthorizationError func(error)
+	Loss                 *dnsLoss // optional sink for records shed or released early
 }
 
 var productionDNSPushConfig = dnsPushConfig{
@@ -1307,6 +1311,7 @@ type dnsQueryCoalescer struct {
 	window      time.Duration
 	maxUnpaired int
 	unpaired    []pendingDNSQuery
+	loss        *dnsLoss
 }
 
 func newDNSQueryCoalescer(window time.Duration, maxUnpaired int) *dnsQueryCoalescer {
@@ -1421,6 +1426,7 @@ func (c *dnsQueryCoalescer) add(query dnscap.Query, now time.Time) []dnscap.Quer
 	}
 	oldest := c.unpaired[0].query
 	c.unpaired = c.unpaired[1:]
+	c.loss.addUnpairedEvicted()
 	return []dnscap.Query{oldest}
 }
 
@@ -1496,8 +1502,13 @@ func pushDNSQueriesWithConfig(core *client.CoreClient, queries <-chan dnscap.Que
 	}()
 
 	coalescer := newDNSQueryCoalescer(cfg.PairWindow, cfg.MaxUnpaired)
+	coalescer.loss = cfg.Loss
 	ready := make([]dnscap.DNSQuery, 0, cfg.BatchSize)
 	dropped := 0
+	shed := func(records int) {
+		dropped += records
+		cfg.Loss.addDeliveryDropped(records)
+	}
 	authRejected := false
 	enqueueChunk := func(chunk []dnscap.DNSQuery) {
 		if len(chunk) == 0 {
@@ -1505,13 +1516,13 @@ func pushDNSQueriesWithConfig(core *client.CoreClient, queries <-chan dnscap.Que
 		}
 		immutable := append([]dnscap.DNSQuery(nil), chunk...)
 		if authRejected {
-			dropped += len(immutable)
+			shed(len(immutable))
 			return
 		}
 		select {
 		case batches <- immutable:
 		default:
-			dropped += len(immutable)
+			shed(len(immutable))
 			log.Printf("WARNING: DNS delivery queue full while Core is unavailable; dropped %d newly captured records (total %d)", len(immutable), dropped)
 		}
 	}
@@ -1538,6 +1549,15 @@ func pushDNSQueriesWithConfig(core *client.CoreClient, queries <-chan dnscap.Que
 		case err := <-authorizationRejected:
 			authRejected = true
 			authorizationRejected = nil
+			// The worker has stopped, so nothing will read what is still queued.
+			for queued := true; queued; {
+				select {
+				case batch := <-batches:
+					shed(len(batch))
+				default:
+					queued = false
+				}
+			}
 			log.Printf("WARNING: DNS delivery stopped after Core rejected the sensor credential; safely draining and dropping new capture records until restart/reset: %v", err)
 		case query, ok := <-queries:
 			if !ok {
@@ -1545,6 +1565,15 @@ func pushDNSQueriesWithConfig(core *client.CoreClient, queries <-chan dnscap.Que
 				flushReady()
 				close(batches)
 				timer := time.NewTimer(cfg.ShutdownFlushLimit)
+				defer func() {
+					select {
+					case <-deliveryDone: // whatever a stopped worker left behind is lost
+						for batch := range batches {
+							shed(len(batch))
+						}
+					default:
+					}
+				}()
 				select {
 				case <-deliveryDone:
 					if !timer.Stop() {
@@ -1595,6 +1624,7 @@ func deliverDNSBatches(ctx context.Context, core *client.CoreClient, batches <-c
 				break
 			}
 			if client.IsAuthorizationError(err) {
+				cfg.Loss.addDeliveryDropped(len(queries))
 				if cfg.OnAuthorizationError != nil {
 					cfg.OnAuthorizationError(err)
 				}
@@ -1611,6 +1641,7 @@ func deliverDNSBatches(ctx context.Context, core *client.CoreClient, batches <-c
 				if !timer.Stop() {
 					<-timer.C
 				}
+				cfg.Loss.addDeliveryDropped(len(queries))
 				return
 			case <-timer.C:
 			}

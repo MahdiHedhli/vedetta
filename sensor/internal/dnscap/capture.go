@@ -11,6 +11,7 @@ import (
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 	"github.com/google/gopacket/pcap"
+	"github.com/vedetta-network/vedetta/sensor/internal/capstats"
 	"github.com/vedetta-network/vedetta/sensor/internal/netinfo"
 )
 
@@ -28,6 +29,7 @@ type Capturer struct {
 	running      bool
 	stopping     bool
 	onQuery      func(Query)
+	loss         capstats.Loss
 }
 
 type packetCaptureHandle interface {
@@ -111,6 +113,9 @@ func (c *Capturer) Start() error {
 		return fmt.Errorf("set BPF filter: %w", err)
 	}
 
+	if stats, ok := handle.(capstats.PCAPHandle); ok {
+		c.loss.Attach(capstats.FromPCAP(stats))
+	}
 	c.handler = handle
 	c.stopCh = make(chan struct{})
 	c.doneCh = make(chan struct{})
@@ -120,6 +125,10 @@ func (c *Capturer) Start() error {
 	log.Printf("dnscap: Capturer started on interface %s", c.iface)
 	return nil
 }
+
+// CaptureLoss returns the packets lost before this capturer could read them, summed
+// over every handle it has opened.
+func (c *Capturer) CaptureLoss() capstats.Totals { return c.loss.Totals() }
 
 // Interface returns the active capture interface.
 func (c *Capturer) Interface() string {
@@ -147,6 +156,7 @@ func (c *Capturer) Stop() {
 	// capture loop before returning so callbacks cannot write to a delivery
 	// channel after shutdown closes it.
 	if handle != nil {
+		c.loss.Detach() // the counters must not be read once the handle is closed
 		handle.Close()
 	}
 	<-done

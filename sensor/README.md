@@ -5,31 +5,6 @@ device discovery + DNS signals to Vedetta Core. It runs directly on the host OS 
 a container) because L2 visibility requires the host network stack. See
 [docs/sensor-architecture.md](../docs/sensor-architecture.md) for the full architecture.
 
-## DNS record coverage
-
-The libpcap capture path names every query type (`TYPE<n>` when it has no mnemonic) and
-sends typed `answer_records` (`type`, `ttl`, `data`) beside the legacy `answers` list:
-
-| Type | `data` |
-|------|--------|
-| A, AAAA, CNAME, NS, PTR, MX, SRV | address or name, with preference/priority fields |
-| SVCB, HTTPS | priority, target, `alpn`, `port`, `ipv4hint`, `ipv6hint`; `ech` marks presence only |
-| CAA | flags, tag, quoted value |
-| HINFO | quoted CPU and OS strings |
-| TXT | rdata length only; the text is never sent |
-
-`data` is printable ASCII: other bytes are escaped as `\DDD`. A response reports at most
-16 records of 255 bytes and 32 legacy answers; `answers_truncated` marks anything omitted.
-Malformed records are skipped. Additional-section records are ignored unless they
-complete a service binding.
-
-SVCB/HTTPS targets and address hints join `answers` only after an ordinary answer and are
-otherwise reported in `answer_records` alone. Core treats the first answer as the resolved
-address, and a connection hint is not one.
-
-Limits: the Windows ETW path reports the same query-type names but no `answer_records`,
-and DNS over TCP is not decoded.
-
 ## Unprivileged ARP-cache discovery
 
 The sensor learns IP↔MAC bindings by reading the operating system's own neighbor (ARP)
@@ -147,3 +122,45 @@ The long-running service retains context-cancellable unlimited retries for trans
 outages. A terminal 401/403 is different: it pauses scanning, stops DNS and passive-host
 HTTP retries, safely drains capture input, and directs the operator to re-enroll with a
 fresh reset code bound to that sensor identity.
+
+## DNS record coverage
+
+The libpcap capture path names every query type (`TYPE<n>` when it has no mnemonic) and
+sends typed `answer_records` (`type`, `ttl`, `data`) beside the legacy `answers` list:
+
+| Type | `data` |
+|------|--------|
+| A, AAAA, CNAME, NS, PTR, MX, SRV | address or name, with preference/priority fields |
+| SVCB, HTTPS | priority, target, `alpn`, `port`, `ipv4hint`, `ipv6hint`; `ech` marks presence only |
+| CAA | flags, tag, quoted value |
+| HINFO | quoted CPU and OS strings |
+| TXT | rdata length only; the text is never sent |
+
+`data` is printable ASCII: other bytes are escaped as `\DDD`. A response reports at most
+16 records of 255 bytes and 32 legacy answers; `answers_truncated` marks anything omitted.
+Malformed records are skipped. Additional-section records are ignored unless they
+complete a service binding.
+
+SVCB/HTTPS targets and address hints join `answers` only after an ordinary answer and are
+otherwise reported in `answer_records` alone. Core treats the first answer as the resolved
+address, and a connection hint is not one.
+
+Limits: the Windows ETW path reports the same query-type names but no `answer_records`,
+and DNS over TCP is not decoded.
+
+## Loss reporting
+
+Each heartbeat carries a `health` report so Core can tell quiet networks from lost data.
+Counters are cumulative for one process, identified by a random `epoch`:
+
+| Field | Meaning |
+|-------|---------|
+| `dns.captured` | DNS observations handed over by the capture backend |
+| `dns.queue_dropped` | dropped because the capture queue was full |
+| `dns.delivery_dropped` | shed or abandoned because Core did not accept them |
+| `dns.unpaired_evicted` | sent early without waiting for the matching query or response |
+| `hosts.queue_dropped` | discovered hosts dropped before delivery |
+| `capture.kernel_dropped`, `capture.interface_dropped` | packets libpcap reports as lost before the sensor read them, across capture restarts |
+
+`capture.supported` is `false` on Windows and wherever no capture handle is open; zero then
+means unknown, not lossless. Older Cores ignore the report.

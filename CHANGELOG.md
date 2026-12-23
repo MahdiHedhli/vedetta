@@ -31,9 +31,10 @@ Public-beta hardening. Highlights in flight:
 - Removed a large binary from version control; corrected landing-page claims.
 
 ### Added
+- `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `PRIVACY.md`, and issue templates.
 - Sensor DNS capture decodes SVCB, HTTPS, CAA, and HINFO answers into bounded typed
   records, names those query types, and marks partial answer lists.
-- `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `PRIVACY.md`, and issue templates.
+- Sensor heartbeats report cumulative capture, queue, and delivery loss counters.
 
 <!-- Add a dated version section here when the first beta tag is cut, e.g.:
 ## [0.1.0-beta.1] - 2026-mm-dd

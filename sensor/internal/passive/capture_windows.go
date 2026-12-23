@@ -2,7 +2,11 @@
 
 package passive
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/vedetta-network/vedetta/sensor/internal/capstats"
+)
 
 // Capturer is a driver-free no-op on Windows. Passive discovery is pcap-backed and
 // requires Npcap; the base Windows sensor (spec 006 v1) is host-scoped — ETW DNS +
@@ -21,3 +25,7 @@ func NewCapturer(cfg Config) (*Capturer, error) {
 func (c *Capturer) Start() error      { return fmt.Errorf("passive discovery not available on Windows") }
 func (c *Capturer) Stop()             {}
 func (c *Capturer) Interface() string { return "" }
+
+// CaptureLoss mirrors the libpcap backend. Passive capture never runs on
+// Windows, so the result is always unsupported.
+func (c *Capturer) CaptureLoss() capstats.Totals { return capstats.Totals{} }
