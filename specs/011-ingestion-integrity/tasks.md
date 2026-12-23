@@ -96,14 +96,29 @@ when its verification has been run on the branch that holds the work.
 
 ## WP5: Validation harness and benchmarks (FR-16 to FR-19, NFR-5)
 
-- [ ] T5.1 — Add the manifest, fixtures and a runner that sends them through Core.
+- [x] T5.1 — Add the manifest, fixtures and a runner that sends them through Core.
       Files: `backend/internal/validation/`
-- [ ] T5.2 — Fail closed. Add a test for each way validation must fail.
-- [ ] T5.3 — Cover every case class for every detector.
-- [ ] T5.4 — Replay the collector corpus as an external input.
-- [ ] T5.5 — Cover restart, retry, delay, reordering, duplicates and attribution by
+      Verify: `TestFixtures`. Every case gets a database built from the migrations
+      Note: records reach Core through the API, the AdGuard poller or the UniFi
+      connector. The connector's sink and the enricher are wired in the test as in
+      `backend/cmd/vedetta`, so a change there has to be repeated here
+- [x] T5.2 — Fail closed. Add a test for each way validation must fail.
+      Files: `scripts/tests/validation-report-gate.py`, `scripts/tests/validation-gate-test.sh`
+      Verify: `TestLoadFailsClosed` for the fixtures, the gate test for a finished run
+- [x] T5.3 — Cover every case class for every detector.
+      Verify: `TestEveryDetectorHasASuite` reads the detector names from the code
+      Note: allowlist cases use rules for exact names. Wildcard rules are not covered
+- [x] T5.4 — Replay the collector corpus as an external input.
+      Files: `collector/test/run_tests.lua`
+      Verify: the manifest pins the corpus. The Lua tests refuse empty files and pass on
+      Lua 5.1 and 5.4. The normalized CEF and iptables events are sent to Core
+- [x] T5.5 — Cover restart, retry, delay, reordering, duplicates and attribution by
       event time.
-- [ ] T5.6 — Write the report and check it in CI.
+      Files: `backend/internal/validation/testdata/scenarios/`
+      Verify: each case states the disposition of every delivery of every event
+- [x] T5.6 — Write the report and check it in CI.
+      Files: `.github/workflows/validation.yml`
+      Verify: the workflow's commands, run locally
 - [ ] T5.7 — Record baseline benchmarks with the machine they ran on.
 
 ## Open after all packages
