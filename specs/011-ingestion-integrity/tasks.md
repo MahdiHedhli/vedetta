@@ -42,9 +42,9 @@ when its verification has been run on the branch that holds the work.
       Verify: `TestRolledBackEventDoesNotEvict`,
       `TestRolledBackExistingEntryIsRestoredAndEvictable`,
       `TestStateBoundStaysConsistent`
-- [ ] T2.4 — Give the rebinding detector a replaceable clock.
+- [x] T2.4 — Give the rebinding detector a replaceable clock.
       Verify: `TestRebindingExpiryRemovesOldDomains`
-- [ ] T2.5 — Add positive, negative, near-match and benign cases for the rebinding and
+- [x] T2.5 — Add positive, negative, near-match and benign cases for the rebinding and
       bypass detectors.
       Verify: `rebinding_test.go`, `bypass_test.go`
 - [x] T2.6 — Measure memory and cost per call, and set the caps from the result.
