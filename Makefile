@@ -70,7 +70,7 @@ SIM := scripts/simulate/simulate
 # local inventory and insert synthetic test events. GOARCH is left to the image: Docker runs it
 # on the host's own platform, which is also the backend container's, and the image's gcc cannot
 # cross-compile.
-$(SIM): scripts/simulate/main.go
+$(SIM): scripts/simulate/main.go scripts/simulate/go.mod scripts/simulate/go.sum
 	docker run --rm \
 		-v $(CURDIR)/scripts/simulate:/src \
 		-w /src \
