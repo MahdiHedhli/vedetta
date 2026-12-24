@@ -119,6 +119,54 @@ func TestParsePacketKeepsOnlyServiceRelatedAdditionals(t *testing.T) {
 	}
 }
 
+// The legacy list keeps the addresses that a response supplies for the names it answers
+// with, after those names. Everything else in the additional section stays out.
+func TestLegacyAnswersKeepAddressesOfAnsweredNames(t *testing.T) {
+	mx := append([]byte{0, 10}, wireName("Mail.example")...)
+	srv := append([]byte{0, 1, 0, 2, 0x01, 0xbb}, wireName("svc.example")...)
+	unrelated := wireRecord{"other.example", 1, 60, ipv4(t, "192.0.2.99")}
+	cases := []struct {
+		name                 string
+		answers, additionals []wireRecord
+		want                 []string
+		wantRecords          []AnswerRecord
+	}{
+		{"MX", []wireRecord{{"portal.example", 15, 60, mx}},
+			[]wireRecord{unrelated, {"mail.example", 1, 60, ipv4(t, "192.0.2.25")}, {"mail.example", 28, 60, ipv6(t, "2001:db8::25")}},
+			[]string{"Mail.example", "192.0.2.25", "2001:db8::25"},
+			[]AnswerRecord{{"MX", 60, "10 Mail.example"}, {"A", 60, "192.0.2.25"}, {"AAAA", 60, "2001:db8::25"}}},
+		{"SRV", []wireRecord{{"_https._tcp.portal.example", 33, 60, srv}},
+			[]wireRecord{{"svc.example", 1, 60, ipv4(t, "192.0.2.44")}, unrelated},
+			[]string{"svc.example", "192.0.2.44"},
+			[]AnswerRecord{{"SRV", 60, "1 2 443 svc.example"}, {"A", 60, "192.0.2.44"}}},
+		{"NS", []wireRecord{{"portal.example", 2, 60, wireName("ns1.example")}},
+			[]wireRecord{unrelated, {"ns1.example", 1, 60, ipv4(t, "192.0.2.53")}},
+			[]string{"ns1.example", "192.0.2.53"},
+			[]AnswerRecord{{"NS", 60, "ns1.example"}, {"A", 60, "192.0.2.53"}}},
+		{"two targets keep the names first",
+			[]wireRecord{{"portal.example", 15, 60, mx}, {"portal.example", 33, 60, srv}},
+			[]wireRecord{{"mail.example", 1, 60, ipv4(t, "192.0.2.25")}, {"svc.example", 1, 60, ipv4(t, "192.0.2.44")}},
+			[]string{"Mail.example", "svc.example", "192.0.2.25", "192.0.2.44"},
+			[]AnswerRecord{{"MX", 60, "10 Mail.example"}, {"SRV", 60, "1 2 443 svc.example"}, {"A", 60, "192.0.2.25"}, {"A", 60, "192.0.2.44"}}},
+		{"null MX has no target", []wireRecord{{"portal.example", 15, 60, []byte{0, 0, 0}}},
+			[]wireRecord{{"", 1, 60, ipv4(t, "192.0.2.99")}}, nil,
+			[]AnswerRecord{{"MX", 60, "0 ."}}},
+		{"unrelated service binding", []wireRecord{{"portal.example", 15, 60, mx}},
+			[]wireRecord{{"other.example", 65, 60, wireSVCB(1, ".", wireParam(4, ipv4(t, "192.0.2.99")))}},
+			[]string{"Mail.example"},
+			[]AnswerRecord{{"MX", 60, "10 Mail.example"}}},
+	}
+	for _, tc := range cases {
+		query := parseWire(t, true, "portal.example", 255, tc.answers, tc.additionals)
+		if !reflect.DeepEqual(query.Answers, tc.want) {
+			t.Errorf("%s: answers = %v, want %v", tc.name, query.Answers, tc.want)
+		}
+		if !reflect.DeepEqual(query.AnswerRecords, tc.wantRecords) || query.AnswersTruncated {
+			t.Errorf("%s: records = %+v truncated=%v, want %+v", tc.name, query.AnswerRecords, query.AnswersTruncated, tc.wantRecords)
+		}
+	}
+}
+
 func TestParsePacketDecodesCommonRecordTypes(t *testing.T) {
 	srv := append([]byte{0, 1, 0, 2, 0x01, 0xbb}, wireName("svc.example")...)
 	answers := []wireRecord{

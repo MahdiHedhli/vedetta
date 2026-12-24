@@ -138,12 +138,13 @@ sends typed `answer_records` (`type`, `ttl`, `data`) beside the legacy `answers`
 
 `data` is printable ASCII: other bytes are escaped as `\DDD`. A response reports at most
 16 records of 255 bytes and 32 legacy answers; `answers_truncated` marks anything omitted.
-Malformed records are skipped. Additional-section records are ignored unless they
-complete a service binding.
+Malformed records are skipped. Additional-section records are ignored unless their owner
+is a name given in the answer section, such as an MX, SRV, or NS target.
 
-SVCB/HTTPS targets and address hints join `answers` only after an ordinary answer and are
-otherwise reported in `answer_records` alone. Core treats the first answer as the resolved
-address, and a connection hint is not one.
+SVCB/HTTPS targets, address hints, and those additional addresses join `answers` only
+after every ordinary answer. A response with nothing but service bindings reports them in
+`answer_records` alone. Core treats the first answer as the resolved address, and a
+connection hint is not one.
 
 Limits: the Windows ETW path reports the same query-type names but no `answer_records`,
 and DNS over TCP is not decoded.

@@ -314,12 +314,14 @@ func decodeHINFO(rdata []byte) (cpu, os []byte, err error) {
 // for a local name legitimately returns a public hint beside a private address. They
 // are therefore appended after ordinary answers, where they are still matched against
 // threat intelligence, and never lead the list. A response that carries only service
-// bindings reports them through AnswerRecords alone.
+// bindings reports them through AnswerRecords alone. Additional-section addresses of a
+// name in the answer section (a mail exchanger, SRV target, or name server) follow the
+// same rule: the name leads and its addresses come after every ordinary answer.
 type answerCollector struct {
 	answers   []string
 	service   []string
 	records   []AnswerRecord
-	targets   map[string]struct{} // service owners whose additional addresses are relevant
+	targets   map[string]struct{} // answered names whose additional records are relevant
 	truncated bool
 }
 
@@ -332,8 +334,8 @@ func collectDNSAnswers(dns *layers.DNS) answerCollector {
 		}
 		c.add(&dns.Answers[i], false)
 	}
-	// Additional data is mostly glue for other names. Keep only what completes a
-	// service binding from the answer section (RFC 9460 section 4).
+	// Additional data is mostly glue for other names. Keep only what completes a name
+	// from the answer section.
 	if len(c.targets) > 0 {
 		for i := range dns.Additionals {
 			c.add(&dns.Additionals[i], true)
@@ -362,11 +364,26 @@ func (c *answerCollector) full() bool {
 	return len(c.answers) >= maxDNSAnswers && len(c.records) >= maxDNSAnswerRecords
 }
 
-func serviceOwnerKey(raw []byte) string {
+func ownerKey(raw []byte) string {
 	return strings.ToLower(escapeWire(raw, " "))
 }
 
+// relate marks a name from the answer section so that its additional records are kept.
+func (c *answerCollector) relate(owner string) {
+	if c.targets == nil {
+		c.targets = make(map[string]struct{})
+	}
+	if len(c.targets) < maxDNSAnswers {
+		c.targets[owner] = struct{}{}
+	}
+}
+
 func (c *answerCollector) add(rr *layers.DNSResourceRecord, additional bool) {
+	if additional {
+		if _, related := c.targets[ownerKey(rr.Name)]; !related {
+			return
+		}
+	}
 	var text recordText
 	switch rr.Type {
 	case layers.DNSTypeA, layers.DNSTypeAAAA:
@@ -375,9 +392,6 @@ func (c *answerCollector) add(rr *layers.DNSResourceRecord, additional bool) {
 			return
 		}
 		if additional {
-			if _, related := c.targets[serviceOwnerKey(rr.Name)]; !related {
-				return
-			}
 			c.addServiceAddress(addr)
 		} else if !addr.IsUnspecified() {
 			c.addAnswer(addr.Unmap().String())
@@ -460,6 +474,7 @@ func (c *answerCollector) addName(raw []byte) {
 		return
 	}
 	c.addAnswer(name)
+	c.relate(ownerKey(raw))
 }
 
 func (c *answerCollector) addAnswer(value string) {
@@ -487,16 +502,11 @@ func (c *answerCollector) addServiceValue(value string) {
 func (c *answerCollector) addService(rr *layers.DNSResourceRecord, svcb svcbData) {
 	owner := strings.ToLower(svcb.Target)
 	if svcb.Target == "." {
-		owner = serviceOwnerKey(rr.Name)
+		owner = ownerKey(rr.Name)
 	} else {
 		c.addServiceValue(svcb.Target)
 	}
-	if c.targets == nil {
-		c.targets = make(map[string]struct{})
-	}
-	if len(c.targets) < maxDNSAnswers {
-		c.targets[owner] = struct{}{}
-	}
+	c.relate(owner)
 	for _, hints := range [][]netip.Addr{svcb.IPv4Hint, svcb.IPv6Hint} {
 		for _, addr := range hints {
 			c.addServiceAddress(addr)
