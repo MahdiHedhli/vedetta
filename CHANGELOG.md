@@ -36,3 +36,22 @@ Public-beta hardening. Highlights in flight:
 <!-- Add a dated version section here when the first beta tag is cut, e.g.:
 ## [0.1.0-beta.1] - 2026-mm-dd
 -->
+
+## [0.1.0-beta.5] - Pending release
+
+Fixes a Core crash that ordinary AdGuard Home blocking can trigger. Upgrade Core and
+every sensor. See the [release notes](docs/releases/v0.1.0-beta.5.md).
+
+### Security
+- Core no longer crashes on short IPv6 answers such as `::`, and a failure in one
+  Pi-hole, AdGuard Home or UniFi cycle no longer stops Core.
+- A sensor no longer stalls when Core refuses an oversized DNS batch or device report.
+- Reset codes are cancelled when their sensor is removed or replaced as primary, or
+  when a newer code is created.
+- Reported text is quoted in Core's log, so it cannot forge log lines.
+- Names that only end in the same characters as a trusted domain no longer skip the
+  generated-name check.
+
+### Changed
+- The collector now applies the documented limit of 2,000 firewall events per 60
+  seconds. It allowed bursts of 10,000 before.
