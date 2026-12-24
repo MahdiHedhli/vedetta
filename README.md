@@ -94,7 +94,7 @@ the [project constitution](.specify/memory/constitution.md).
 ## Quick Start
 
 > **Release safety:** `v0.1.0-beta.3` is superseded and must not be installed.
-> Fresh installations must use `v0.1.0-beta.4` or newer. See the
+> Fresh installations must use `v0.1.0-beta.5` or newer. See the
 > [beta.2 release notes](docs/releases/v0.1.0-beta.2.md#install) for
 > the corrected, pinned installer flow.
 
@@ -202,7 +202,7 @@ URL printed by `gen-env.sh` for a same-host sensor):
 (
   set -e
   umask 077
-  RELEASE_TAG=v0.1.0-beta.4
+  RELEASE_TAG=v0.1.0-beta.5
   RELEASE_BASE="https://github.com/MahdiHedhli/vedetta/releases/download/${RELEASE_TAG}"
   INSTALLER_FILE="$(mktemp "$HOME/.vedetta-sensor-install.XXXXXXXX")"
   CHECKSUM_FILE="$(mktemp "$HOME/.vedetta-sensor-checksums.XXXXXXXX")"
@@ -242,7 +242,7 @@ visible to other local users.
 the release with `-Tag`:
 
 ```powershell
-$ReleaseTag = "v0.1.0-beta.4"
+$ReleaseTag = "v0.1.0-beta.5"
 $ReleaseBase = "https://github.com/MahdiHedhli/vedetta/releases/download/$ReleaseTag"
 Invoke-WebRequest -UseBasicParsing "$ReleaseBase/install.ps1" -OutFile install.ps1
 Invoke-WebRequest -UseBasicParsing "$ReleaseBase/checksums.txt" -OutFile checksums.txt
