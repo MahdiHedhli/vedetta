@@ -638,12 +638,18 @@ func TestIngestRejectedIncludesFailed(t *testing.T) {
 func TestIngestWhollyOversizeBatchIsNotRetryable(t *testing.T) {
 	srv, db := setupFileServer(t)
 	router := NewRouter(srv)
-	body, _ := json.Marshal([]any{map[string]any{"event_id": "x", "event_type": "dns_query", "domain": overLongDomain()}})
-	w := postRaw(router, "/api/v1/ingest", "", "", body)
-	if w.Code != http.StatusAccepted {
-		t.Fatalf("status = %d, want 202: %s", w.Code, w.Body.String())
+	for _, extra := range []map[string]any{
+		{"domain": overLongDomain()},          // refused by the handler
+		{"blob": strings.Repeat("b", 70_000)}, // refused by the processor
+	} {
+		extra["event_id"], extra["event_type"] = "x", "dns_query"
+		body, _ := json.Marshal([]any{extra})
+		w := postRaw(router, "/api/v1/ingest", "", "", body)
+		if w.Code != http.StatusAccepted {
+			t.Fatalf("status = %d, want 202: %s", w.Code, w.Body.String())
+		}
+		wantFields(t, decodeBody(t, w), map[string]int{"received": 1, "accepted": 0, "rejected": 1, "failed": 0})
 	}
-	wantFields(t, decodeBody(t, w), map[string]int{"received": 1, "accepted": 0, "rejected": 1, "failed": 0})
 	health, err := db.ListCollectionSourceHealth(t.Context(), 0)
 	if err != nil || len(health) != 1 || health[0].Status != "error" {
 		t.Fatalf("a batch with nothing accepted must not look healthy: %+v err=%v", health, err)
@@ -680,15 +686,18 @@ func TestHeartbeatHealthDeltasSurviveEpochReset(t *testing.T) {
 		body            []byte
 		source, capture int64
 	}{
-		{heartbeatBody(epochA, 1, 2, 3, 4, 5, 6), 7, 11},  // first report counts in full
-		{heartbeatBody(epochA, 1, 2, 3, 4, 5, 6), 7, 11},  // a repeat adds nothing
-		{heartbeatBody(epochA, 2, 2, 9, 5, 5, 9), 9, 14},  // the difference, without pairing evictions
-		{heartbeatBody(epochA, 0, 0, 0, 0, 0, 0), 9, 14},  // going backwards is ignored
-		{heartbeatBody(epochA, 2, 2, 9, 6, 5, 9), 10, 14}, // ...and does not lower the baseline
-		{heartbeatBody(epochB, 3, 0, 0, 0, 0, 1), 13, 15}, // a restart counts from zero
-		{heartbeatBody(epochB, 3, 0, 0, 1, 0, 1), 14, 15}, // and then by difference
-		{[]byte(`{"health":null}`), 14, 15},               // absent report
-		{[]byte(`{"future":{"field":true}}`), 14, 15},     // unknown fields are ignored
+		{heartbeatBody(epochA, 1, 2, 3, 4, 5, 6), 7, 11},                                                                               // first report counts in full
+		{heartbeatBody(epochA, 1, 2, 3, 4, 5, 6), 7, 11},                                                                               // a repeat adds nothing
+		{heartbeatBody(epochA, 2, 2, 9, 5, 5, 9), 9, 14},                                                                               // the difference, without pairing evictions
+		{heartbeatBody(epochA, 0, 0, 0, 0, 0, 0), 9, 14},                                                                               // going backwards is ignored
+		{heartbeatBody(epochA, 2, 2, 9, 6, 5, 9), 10, 14},                                                                              // ...and does not lower the baseline
+		{heartbeatBody(epochB, 3, 0, 0, 0, 0, 1), 13, 15},                                                                              // a restart counts from zero
+		{heartbeatBody(epochB, 3, 0, 0, 1, 0, 1), 14, 15},                                                                              // and then by difference
+		{heartbeatBody(strings.ToUpper(epochB), 3, 0, 0, 1, 0, 1), 14, 15},                                                             // hex digits have no case
+		{bytes.Replace(heartbeatBody(epochB, 3, 0, 0, 1, 50, 60), []byte(`"supported":true`), []byte(`"supported":false`), 1), 14, 15}, // not measured
+		{heartbeatBody(epochB, 3, 0, 0, 1, 0, 2), 14, 16},                                                                              // ...so the baseline did not move
+		{[]byte(`{"health":null}`), 14, 16},                                                                                            // absent report
+		{[]byte(`{"future":{"field":true}}`), 14, 16},                                                                                  // unknown fields are ignored
 	} {
 		if w := postRaw(router, "/api/v1/sensor/heartbeat", token, "sensor-epoch", step.body); w.Code != http.StatusNoContent {
 			t.Fatalf("step %d: %d %s", i, w.Code, w.Body.String())

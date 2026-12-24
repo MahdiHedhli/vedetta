@@ -244,6 +244,27 @@ func TestRolledBackExistingEntryIsRestoredAndEvictable(t *testing.T) {
 	}
 }
 
+// The entry put back after a rollback was the oldest, so it is the next to go. At the
+// back of the order it would outlive entries that were seen after it.
+func TestReinstatedEntryIsStillTheOldest(t *testing.T) {
+	state := map[string]int{}
+	bound := newStateBound(state, 3, 0)
+	for _, key := range []string{"a", "b", "c"} {
+		bound.use(key)
+		state[key] = 1
+	}
+	bound.use("rolled-back") // displaces a and is never written to the map
+	bound.settle()
+	if key, _ := bound.oldest(); key != "a" || state["a"] != 1 {
+		t.Fatalf("oldest = %q state = %v, want a back in its place", key, state)
+	}
+	bound.use("d")
+	state["d"] = 1
+	if _, kept := state["a"]; kept || len(state) != 3 {
+		t.Fatalf("state = %v, want a displaced and b kept", state)
+	}
+}
+
 // Mixed traffic with random rollbacks and expiry must keep the map, the order
 // and the limit consistent.
 func TestStateBoundStaysConsistent(t *testing.T) {
