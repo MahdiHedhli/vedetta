@@ -33,6 +33,8 @@ func TestDecodeSVCB(t *testing.T) {
 		{"alias mode ignores parameters", wireSVCB(0, "alias.example", []byte{0xff}), "0 alias.example"},
 		{"unknown and mandatory keys are not reported", wireSVCB(1, "svc.example",
 			wireParam(0, []byte{0, 1}), wireParam(1, wireALPN("h3")), wireParam(700, []byte("x"))), "1 svc.example alpn=h3"},
+		{"every mandatory key is present", wireSVCB(1, ".", wireParam(0, []byte{0, 1, 0, 3, 2, 0xbc}), wireParam(1, wireALPN("h2")),
+			wireParam(2, nil), wireParam(3, []byte{0, 80}), wireParam(700, nil)), "1 . alpn=h2 port=80"},
 		{"ech contents are never exposed", wireSVCB(2, ".", wireParam(5, []byte("opaque"))), "2 . ech"},
 		{"separators inside a value are escaped", wireSVCB(1, ".", wireParam(1, wireALPN("a,b c\x00"))), `1 . alpn=a\044b\032c\000`},
 		{"separators inside a label are escaped", append([]byte{0, 1, 3, 'a', '.', 'b', 0}, wireParam(1, wireALPN("h2"))...), `1 a\046b alpn=h2`},
@@ -69,6 +71,15 @@ func TestDecodeSVCBRejectsMalformedRData(t *testing.T) {
 		"empty ipv4hint":          wireSVCB(1, ".", wireParam(4, nil)),
 		"partial ipv4hint":        wireSVCB(1, ".", wireParam(4, []byte{192, 0, 2, 1, 192})),
 		"partial ipv6hint":        wireSVCB(1, ".", wireParam(6, []byte{0x20, 0x01})),
+		"empty mandatory":         wireSVCB(1, ".", wireParam(0, nil), wireParam(1, wireALPN("h2"))),
+		"partial mandatory key":   wireSVCB(1, ".", wireParam(0, []byte{0, 1, 0}), wireParam(1, wireALPN("h2"))),
+		"mandatory lists itself":  wireSVCB(1, ".", wireParam(0, []byte{0, 0, 0, 1}), wireParam(1, wireALPN("h2"))),
+		"mandatory repeats a key": wireSVCB(1, ".", wireParam(0, []byte{0, 1, 0, 1}), wireParam(1, wireALPN("h2"))),
+		"mandatory descends":      wireSVCB(1, ".", wireParam(0, []byte{0, 3, 0, 1}), wireParam(1, wireALPN("h2")), wireParam(3, []byte{0, 80})),
+		"mandatory key is absent": wireSVCB(1, ".", wireParam(0, []byte{0, 1, 0, 3}), wireParam(1, wireALPN("h2"))),
+		"mandatory key after all": wireSVCB(1, ".", wireParam(0, []byte{0, 1, 0xff, 0}), wireParam(1, wireALPN("h2"))),
+		"no-default-alpn value":   wireSVCB(1, ".", wireParam(1, wireALPN("h2")), wireParam(2, []byte{0})),
+		"no-default-alpn alone":   wireSVCB(1, ".", wireParam(2, nil), wireParam(3, []byte{0, 80})),
 	}
 	for name, rdata := range cases {
 		if got, err := decodeSVCB(rdata); err == nil {

@@ -18,7 +18,8 @@ type Query struct {
 	Source        string   // e.g., "passive_capture", "etw_dns_client"
 	Answers       []string // resolved destinations from answer records (populated for responses)
 	// AnswerRecords holds typed records (TTL, service bindings, CAA) that the legacy
-	// Answers list cannot express. AnswersTruncated is set when either list is partial.
+	// Answers list cannot express. AnswersTruncated is set when a size limit cut either
+	// list or a record; content that is never reported does not set it.
 	AnswerRecords    []AnswerRecord
 	AnswersTruncated bool
 	Process          string // originating process (populated by host-local sensor modes)

@@ -11,8 +11,9 @@ import (
 )
 
 // Every byte handled here is untrusted network input. The limits below are part of
-// the sensor-to-Core contract; anything omitted because of them sets the query's
-// AnswersTruncated flag so partial evidence is never presented as complete.
+// the sensor-to-Core contract. Anything they cut sets the query's AnswersTruncated flag.
+// The flag covers these limits only: record types and SvcParams that are not reported,
+// malformed records, and unrelated additional records are omitted without it.
 const (
 	maxDNSNameBytes     = 253 // presentation length of the longest legal DNS name
 	maxDNSAnswers       = 32  // legacy Answers entries
@@ -155,8 +156,9 @@ func decodeUncompressedName(data []byte) (escaped, raw string, size int, err err
 	return "", "", 0, errMalformedRData
 }
 
-// decodeSVCB decodes SVCB/HTTPS rdata. A record that violates the RFC 9460 wire
-// format is rejected as a whole, as a conforming client would.
+// decodeSVCB decodes SVCB/HTTPS rdata. A record is rejected as a whole, as a conforming
+// client would, when its framing, its key order, or one of the parameters that RFC 9460
+// defines (keys 0-4 and 6) is malformed. ECH and later keys are opaque here.
 func decodeSVCB(rdata []byte) (svcbData, error) {
 	if len(rdata) < 3 {
 		return svcbData{}, errMalformedRData
@@ -170,6 +172,7 @@ func decodeSVCB(rdata []byte) (svcbData, error) {
 		return out, nil // AliasMode: parameters carry no meaning and must be ignored
 	}
 	params := rdata[2+size:]
+	var mandatory []byte // listed keys that have not appeared yet
 	for previous := -1; len(params) > 0; {
 		if len(params) < 4 {
 			return svcbData{}, errMalformedRData
@@ -181,9 +184,21 @@ func decodeSVCB(rdata []byte) (svcbData, error) {
 		}
 		value := params[:length]
 		previous, params = key, params[length:]
+		if len(mandatory) >= 2 && int(binary.BigEndian.Uint16(mandatory)) == key {
+			mandatory = mandatory[2:]
+		}
 		switch key {
+		case 0:
+			if len(value) == 0 {
+				return svcbData{}, errMalformedRData
+			}
+			mandatory = value
 		case 1:
 			err = out.decodeALPN(value)
+		case 2:
+			if len(value) != 0 || len(out.ALPN) == 0 {
+				return svcbData{}, errMalformedRData // empty by definition, and only qualifies alpn
+			}
 		case 3:
 			if len(value) != 2 {
 				return svcbData{}, errMalformedRData
@@ -199,6 +214,11 @@ func decodeSVCB(rdata []byte) (svcbData, error) {
 		if err != nil {
 			return svcbData{}, err
 		}
+	}
+	// Parameters arrive in ascending order, so a list that is unsorted, repeats a key,
+	// names itself, or names an absent key cannot have been consumed completely.
+	if len(mandatory) != 0 {
+		return svcbData{}, errMalformedRData
 	}
 	return out, nil
 }

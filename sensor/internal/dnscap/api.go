@@ -30,7 +30,7 @@ type DNSQuery struct {
 	Answers       []string `json:"answers,omitempty"` // resolved IPs or names from answers (for actionability / destination info)
 	// AnswerRecords and AnswersTruncated are optional context that older Cores ignore.
 	AnswerRecords    []AnswerRecord `json:"answer_records,omitempty"`
-	AnswersTruncated bool           `json:"answers_truncated,omitempty"` // an answer or part of one was omitted
+	AnswersTruncated bool           `json:"answers_truncated,omitempty"` // a size limit cut the answers
 	Process          string         `json:"process,omitempty"`           // originating process hint (empty for network capture; populated by host-local sensor modes)
 }
 

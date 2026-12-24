@@ -137,13 +137,18 @@ sends typed `answer_records` (`type`, `ttl`, `data`) beside the legacy `answers`
 | TXT | rdata length only; the text is never sent |
 
 `data` is printable ASCII: other bytes are escaped as `\DDD`. Names in `answers` keep the
-captured bytes, as before. A response reports at most
-16 records of 255 bytes and 32 legacy answers; `answers_truncated` marks anything omitted.
-Malformed records are skipped. Additional-section records are ignored unless their owner
-is a name given in the answer section, such as an MX, SRV, or NS target.
+captured bytes, as before. A response reports at most 16 records of 255 bytes, 32 values
+per SVCB/HTTPS parameter, and 32 legacy answers.
 
-SVCB/HTTPS targets, address hints, and those additional addresses join `answers` only
-after every ordinary answer. A response with nothing but service bindings reports them in
+`answers_truncated` means that one of those limits cut something, and nothing else. It is
+not set for content the sensor never reports: record types missing from the table (SOA,
+DS, TLSA, RRSIG and others), SVCB/HTTPS parameters missing from it (`mandatory`,
+`no-default-alpn`, `dohpath`, unknown keys), malformed records, which are skipped whole,
+and additional-section records whose owner is not a name given in the answer section,
+such as an MX, SRV, or NS target.
+
+SVCB/HTTPS targets, address hints, and additional addresses join `answers` only after
+every ordinary answer. A response with nothing but service bindings reports them in
 `answer_records` alone. Core treats the first answer as the resolved address, and a
 connection hint is not one.
 
