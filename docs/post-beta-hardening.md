@@ -16,8 +16,8 @@ variants (`...-arm64` vs `...-arm64 `) registered as *distinct* identities.
   255 bytes, valid UTF-8, and contains no whitespace, control or other
   non-printable character. Case is preserved.
 - **New identity, non-canonical id:** `400
-  {"error":"invalid sensor_id","code":"invalid_sensor_id"}`. No enrollment code is
-  spent. Minting a reset code for such an id gets the same answer, as does a
+  {"error":"invalid sensor_id","code":"invalid_sensor_id","hint":"…"}`. The hint is
+  static text saying to rename the host. No enrollment code is spent. Minting a reset code for such an id gets the same answer, as does a
   `sensor_id` that is whitespace only (it no longer yields a generic code).
 - **Identity enrolled before the rule:** still accepted with its own sensor token, an
   admin token, or a reset code bound to it; Core logs this once per process. A
@@ -25,7 +25,9 @@ variants (`...-arm64` vs `...-arm64 `) registered as *distinct* identities.
 - **Known limit:** a row whose stored id has *surrounding* whitespace no longer
   matches the trimmed id. Every other sensor route already trimmed the reported id
   and refused such a sensor, so it could register but never report. Enroll it as a
-  new sensor and remove the old entry.
+  new sensor and remove the old entry. If the old entry is the primary, use *Make
+  Primary* on the new sensor first and then remove the old one; *Replace stale primary*
+  (`replace-primary`) refuses it, because it compares trimmed ids.
 - **Sensor side:** the sensor trims the id it derives and changes nothing else. A
   hostname with whitespace *inside* the resulting id is left alone: an enrolled
   sensor keeps working, a new one is refused until the host is renamed.
@@ -43,8 +45,8 @@ the current primary.
 
 - **Rule:** registration honours `is_primary` only when the request carries an admin
   bearer. For an enrollment code, setup code, or sensor token, Core drops the flag
-  before anything is written and adds `"primary_request_ignored": true` to the
-  response.
+  before anything is written. If the sensor is not primary afterwards, the response
+  has `"primary_request_ignored": true`.
 - **Unchanged:** the first sensor becomes primary automatically, and a fleet with no
   active primary repairs itself on the next registration, whoever makes it. The
   store functions keep their contract; the decision is made in the handler.
@@ -73,7 +75,9 @@ the current primary.
    {"error":"sensor registration not authorized","code":"enrollment_unauthorized","hint":"…"}
    ```
 
-   The hint is static text listing every remedy. The status stays `401`, which sensors
+   The hint is static text listing every remedy, including the least obvious one: a
+   stored sensor token that Core no longer accepts is refused even alongside a valid
+   code, so re-enroll with `--reset`. The status stays `401`, which sensors
    treat as final. A malformed request or a non-canonical id gets a `400` instead,
    which does not depend on what is stored. The other answers (`403` for a token of
    another sensor, `409` for a conflict) require a valid credential.
@@ -102,6 +106,11 @@ internal database failure looked like a conflict.
   `handleSensorRegister`.
 
 ---
+
+### Follow-ups
+- `ValidateToken` reports a failed token read the same way as an unknown token, so a
+  temporary database error is answered with `401` instead of `500`. Return the two
+  separately and let callers answer `500` for the first.
 
 ### Also tracked elsewhere
 - Rotate the UniFi credentials that leaked into a review transcript (owner action;
