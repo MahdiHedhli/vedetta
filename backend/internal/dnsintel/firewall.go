@@ -256,7 +256,7 @@ func (e *Enricher) applyFirewallDeviceContext(event *models.Event, srcIP string)
 	if hasRisk {
 		event.Tags = appendUnique(event.Tags, "risky_device_fw_block")
 		event.AnomalyScore = math.Min(1.0, event.AnomalyScore+0.3)
-		log.Printf("SNR: +0.30 firewall block from risk_category device (src=%s, vendor=%s, category=%s, score=%.2f)",
+		log.Printf("SNR: +0.30 firewall block from risk_category device (src=%q, vendor=%q, category=%q, score=%.2f)",
 			srcIP, dev.Vendor, dev.RiskCategory, event.AnomalyScore)
 	}
 }
