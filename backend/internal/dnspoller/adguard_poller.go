@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -26,6 +27,9 @@ type AdGuardPoller struct {
 	activityLog  *api.ActivityLog
 	interval     time.Duration
 	lastPollTime time.Time
+	// started is set once a first batch is stored. A zero lastPollTime cannot stand
+	// for that: rows dated too far ahead are stored without setting it.
+	started bool
 	// A burst larger than one bounded fetch is drained oldest-ward over later
 	// polls. The committed timestamp does not move until the continuation reaches
 	// the prior watermark, so no unseen middle of the burst can be skipped.
@@ -38,7 +42,8 @@ type AdGuardPoller struct {
 	// source: anything before it predates the installation or has expired.
 	catchUpCursor string
 	catchUpFloor  time.Time
-	catchUpLeft   int // batches still allowed; zero when no catch-up is active
+	catchUpLeft   int  // batches still allowed; zero when no catch-up is active
+	catchUpUnseen bool // the last batch read held rows that were not stored yet
 	mu            sync.Mutex
 	stopCh        chan struct{}
 	doneCh        chan struct{}
@@ -66,8 +71,7 @@ type adGuardAnswerRecord struct {
 // make its whole page, and every row behind it, unavailable. An unreadable row
 // stays in place without a name, which keeps the page length meaningful to the
 // paging code and makes the row unusable as an event. A row without a readable
-// time takes its neighbour's, because rows arrive newest first and a zero time
-// would look older than any watermark.
+// time has a zero one; see fetchBatch.
 func (r *AdGuardResponse) UnmarshalJSON(data []byte) error {
 	var wire struct {
 		Data   []json.RawMessage `json:"data"`
@@ -90,16 +94,6 @@ func (r *AdGuardResponse) UnmarshalJSON(data []byte) error {
 				timed.Time = time.Time{}
 			}
 			r.Data[i] = AdGuardQuery{Time: timed.Time}
-		}
-	}
-	for i := 1; i < len(r.Data); i++ {
-		if r.Data[i].Time.IsZero() {
-			r.Data[i].Time = r.Data[i-1].Time
-		}
-	}
-	for i := len(r.Data) - 2; i >= 0; i-- {
-		if r.Data[i].Time.IsZero() {
-			r.Data[i].Time = r.Data[i+1].Time
 		}
 	}
 	return nil
@@ -173,11 +167,30 @@ func (p *AdGuardPoller) run() {
 }
 
 // poll collects current queries, then spends at most one more batch on rows missed
-// before the last Core restart.
+// before the last Core restart. Current rows go first so that a long catch-up or a
+// slow source does not delay them. The log can only be read from newer to older, so
+// caught-up rows reach the detectors after newer ones, as the later parts of a burst
+// do. A detector that depends on order has to go by event time.
 func (p *AdGuardPoller) poll() {
 	if p.pollNewest() {
 		p.catchUp()
 	}
+}
+
+// fetchBatch reads one bounded batch. Rows arrive newest first, so a row without a
+// readable time takes the time of the row before it. Rows ahead of every readable
+// one keep a zero time, which means "may be new" to the functions below: they never
+// pass for old rows, and never end a traversal.
+func (p *AdGuardPoller) fetchBatch(cursor string) (adGuardQueryBatch, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	batch, err := p.client.fetchQueryBatch(ctx, adGuardMaxQueries, cursor)
+	for i := 1; i < len(batch.Queries); i++ {
+		if batch.Queries[i].Time.IsZero() {
+			batch.Queries[i].Time = batch.Queries[i-1].Time
+		}
+	}
+	return batch, err
 }
 
 // pollNewest fetches new queries and ingests them. It reports whether the source
@@ -189,15 +202,12 @@ func (p *AdGuardPoller) pollNewest() bool {
 
 	_ = p.db.MarkCollectionAttempt(context.Background(), "adguard", "dns_poller", "AdGuard Home", time.Now().UTC())
 	p.mu.Lock()
-	lastTime := p.lastPollTime
+	lastTime, starting := p.lastPollTime, !p.started
 	startCursor := p.backfillCursor
 	cycleMaxTime := p.backfillMaxTime
 	p.mu.Unlock()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	batch, err := p.client.fetchQueryBatch(ctx, adGuardMaxQueries, startCursor)
-	cancel()
-
+	batch, err := p.fetchBatch(startCursor)
 	if err != nil {
 		_ = p.db.MarkCollectionError(context.Background(), "adguard", "dns_poller", "AdGuard Home", "query fetch failed", time.Now().UTC())
 		p.activityLog.Warn("ingest", fmt.Sprintf("AdGuard unreachable: %v", err))
@@ -224,19 +234,25 @@ func (p *AdGuardPoller) pollNewest() bool {
 		// newest rows. Event IDs keep anything already stored from being repeated.
 		p.activityLog.Warn("ingest", "AdGuard query log now ends before the last collected query; collecting from its newest rows again")
 		log.Printf("dnspoller/adguard: query log moved back behind watermark %s", lastTime.Format(time.RFC3339))
-		lastTime = time.Time{}
+		lastTime, starting = time.Time{}, true
 	}
-	starting := lastTime.IsZero()
 	var storedSince time.Time
 	if starting {
 		storedSince = p.oldestStoredEvent()
 	}
 
 	newQueries, maxTime := adGuardQueriesSince(queries, lastTime, time.Now().UTC().Add(adGuardWatermarkFutureSkew))
+	if !lastTime.IsZero() {
+		// An unusable row at the watermark was reported when it was new. It stays the
+		// newest row while the source is idle, which is not a failure.
+		newQueries = slices.DeleteFunc(newQueries, func(query AdGuardQuery) bool {
+			return query.Time.Equal(lastTime) && !query.usable()
+		})
+	}
 	if maxTime.After(cycleMaxTime) {
 		cycleMaxTime = maxTime
 	}
-	// A fresh install bootstraps from the bounded newest prefix: historical query
+	// The first poll starts from the bounded newest prefix: historical query
 	// retention must not delay current detection for dozens of poll intervals.
 	// Once a watermark exists, a burst is drained until traversal reaches that
 	// timestamp (or the retained log ends), so post-bootstrap events are not lost.
@@ -265,7 +281,7 @@ func (p *AdGuardPoller) pollNewest() bool {
 
 	p.commitAdGuardBatch(completeCycle, cycleMaxTime, batch.NextCursor)
 	if starting {
-		p.beginCatchUp(batch, storedSince)
+		p.beginCatchUp(batch, storedSince, inserted > 0)
 	}
 	accepted := inserted + duplicates
 	_ = p.db.MarkCollectionSuccess(context.Background(), "adguard", "dns_poller", "AdGuard Home", int64(accepted), time.Now().UTC())
@@ -327,10 +343,11 @@ func (p *AdGuardPoller) oldestStoredEvent() time.Time {
 
 // beginCatchUp schedules the rows older than the first batch after a restart. A
 // first installation has no floor and deliberately leaves older history alone.
-func (p *AdGuardPoller) beginCatchUp(batch adGuardQueryBatch, floor time.Time) {
+// unseen reports whether the first batch held rows that were not stored yet.
+func (p *AdGuardPoller) beginCatchUp(batch adGuardQueryBatch, floor time.Time, unseen bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.catchUpCursor, p.catchUpFloor, p.catchUpLeft = "", time.Time{}, 0
+	p.catchUpCursor, p.catchUpFloor, p.catchUpLeft, p.catchUpUnseen = "", time.Time{}, 0, unseen
 	if batch.Complete || adGuardBatchReachesWatermark(batch.Queries, floor) {
 		return
 	}
@@ -343,16 +360,14 @@ func (p *AdGuardPoller) beginCatchUp(batch adGuardQueryBatch, floor time.Time) {
 // allowed batch, so the work ends even if the source keeps failing.
 func (p *AdGuardPoller) catchUp() {
 	p.mu.Lock()
-	cursor, floor, left := p.catchUpCursor, p.catchUpFloor, p.catchUpLeft
+	cursor, floor, left, unseen := p.catchUpCursor, p.catchUpFloor, p.catchUpLeft, p.catchUpUnseen
 	p.mu.Unlock()
 	if left == 0 {
 		return
 	}
 	left--
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	batch, err := p.client.fetchQueryBatch(ctx, adGuardMaxQueries, cursor)
-	cancel()
+	batch, err := p.fetchBatch(cursor)
 	inserted, done := 0, false
 	if err == nil {
 		done = batch.Complete || adGuardBatchReachesWatermark(batch.Queries, floor)
@@ -366,29 +381,31 @@ func (p *AdGuardPoller) catchUp() {
 	if err != nil {
 		p.activityLog.Warn("ingest", fmt.Sprintf("AdGuard restart catch-up attempt failed: %v", err))
 		log.Printf("dnspoller/adguard: catch-up error: %v", err)
-		done = false
+		// A failed attempt says nothing new about older rows: unseen stays as it was.
+		done, unseen = false, unseen || inserted > 0
 	} else {
-		cursor = batch.NextCursor
+		cursor, unseen = batch.NextCursor, inserted > 0
 		if inserted > 0 {
 			p.activityLog.Info("ingest", fmt.Sprintf("Recovered %d AdGuard queries from before the last restart", inserted))
 		}
 	}
 	if done {
 		left = 0
-	} else if left == 0 && (err != nil || inserted > 0) {
+	} else if left == 0 && unseen {
 		msg := fmt.Sprintf("AdGuard restart catch-up reached its limit of %d queries; a coverage gap may remain before %s",
 			adGuardCatchUpBatches*adGuardMaxQueries, cursor)
 		p.activityLog.Warn("ingest", msg)
 		log.Printf("dnspoller/adguard: %s", msg)
 	}
 	p.mu.Lock()
-	p.catchUpCursor, p.catchUpLeft = cursor, left
+	p.catchUpCursor, p.catchUpLeft, p.catchUpUnseen = cursor, left, unseen
 	p.mu.Unlock()
 }
 
 func (p *AdGuardPoller) commitAdGuardBatch(complete bool, cycleMax time.Time, nextCursor string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.started = true
 	if complete {
 		p.lastPollTime = cycleMax
 		p.backfillCursor = ""
@@ -404,7 +421,7 @@ func adGuardBatchReachesWatermark(queries []AdGuardQuery, watermark time.Time) b
 		return true
 	}
 	for _, query := range queries {
-		if !query.Time.After(watermark) {
+		if !query.Time.IsZero() && !query.Time.After(watermark) {
 			return true
 		}
 	}
@@ -431,7 +448,7 @@ func adGuardQueriesSince(queries []AdGuardQuery, watermark, latestAdvance time.T
 	selected := make([]AdGuardQuery, 0, len(queries))
 	maxTime := watermark
 	for _, query := range queries {
-		if !watermark.IsZero() && query.Time.Before(watermark) {
+		if !query.Time.IsZero() && query.Time.Before(watermark) {
 			continue
 		}
 		selected = append(selected, query)
@@ -444,11 +461,15 @@ func adGuardQueriesSince(queries []AdGuardQuery, watermark, latestAdvance time.T
 	return selected, maxTime
 }
 
+// usable reports whether the row has what an event needs.
+func (q AdGuardQuery) usable() bool {
+	return q.Question.Name != "" && q.Client != "" && !q.Time.IsZero()
+}
+
 // adguardQueryToEvent converts an AdGuard query to a Vedetta Event.
 // Returns nil if the query is invalid or should be skipped.
 func (p *AdGuardPoller) adguardQueryToEvent(q AdGuardQuery) *models.Event {
-	// Validate required fields
-	if q.Question.Name == "" || q.Client == "" || q.Time.IsZero() {
+	if !q.usable() {
 		return nil
 	}
 

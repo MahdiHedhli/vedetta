@@ -618,6 +618,152 @@ func TestAdGuardEqualTimestampsAtTheWatermark(t *testing.T) {
 	h.wantStored(5)
 }
 
+// Rows whose times cannot be read may be new, so they must not pass for old ones.
+func TestAdGuardUnreadableTimesAreAnError(t *testing.T) {
+	for name, damage := range map[string]func(map[string]any){
+		"unreadable": func(row map[string]any) { row["time"] = "yesterday" },
+		"missing":    func(row map[string]any) { delete(row, "time") },
+	} {
+		for _, count := range []int{4, adGuardPageSize} {
+			t.Run(fmt.Sprintf("%s in %d rows", name, count), func(t *testing.T) {
+				h := newAdGuardHarness(t)
+				base := adGuardBase()
+				before := adGuardRows(base, "before", 5)
+				h.fake.add(before...)
+				h.poll(1)
+				watermark := h.poller.lastPollTime
+
+				after := adGuardRows(base.Add(time.Minute), "after", count)
+				damaged := adGuardRows(base.Add(time.Minute), "after", count)
+				for _, row := range damaged {
+					damage(row)
+				}
+				h.fake.replace(damaged...)
+				h.poll(2)
+				h.wantStored(5)
+				h.wantHealth("error")
+				if !h.poller.lastPollTime.Equal(watermark) {
+					t.Fatalf("rows without a time moved the watermark to %s", h.poller.lastPollTime)
+				}
+				h.fake.replace(append(before, after...)...)
+				h.poll(1)
+				h.wantStored(5 + count)
+				h.wantHealth("healthy")
+			})
+		}
+	}
+}
+
+// A page without one readable time, below pages that have them, must not look like
+// the end of a burst: the rows behind it would be skipped.
+func TestAdGuardUntimedPageDoesNotEndABurst(t *testing.T) {
+	h := newAdGuardHarness(t)
+	base := adGuardBase()
+	h.fake.add(adGuardRows(base, "before", 5)...)
+	h.poll(1)
+	burst := adGuardRows(base.Add(time.Minute), "burst", 1300)
+	h.fake.add(burst...)
+	h.fake.hook(func(request int, w http.ResponseWriter, _ *http.Request) bool {
+		if request != 3 { // Rows 201 to 300 of the first batch, counted from the newest.
+			return false
+		}
+		page := make([]map[string]any, 0, adGuardPageSize)
+		for i := range adGuardPageSize {
+			row := adGuardRow(base, fmt.Sprintf("untimed-%d.example", i))
+			delete(row, "time")
+			page = append(page, row)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": page, "oldest": burst[1000]["time"]})
+		return true
+	})
+	h.poll(2)
+	h.wantStored(5 + 1200)
+}
+
+// The newest row stays in the log while the source is idle. It was reported when it
+// was new; reading it again says nothing about the source's health.
+func TestAdGuardIdleSourceWithAnUnusableNewestRowStaysHealthy(t *testing.T) {
+	h := newAdGuardHarness(t)
+	base := adGuardBase()
+	rows := adGuardRows(base, "before", 5)
+	rows[4]["question"] = map[string]any{"name": ""}
+	h.fake.add(rows...)
+	h.poll(3)
+	h.wantStored(4)
+	h.wantHealth("healthy")
+	if got := strings.Count(h.activity(), "Skipped 1 AdGuard"); got != 1 {
+		t.Fatalf("the skipped row was reported %d times: %s", got, h.activity())
+	}
+
+	// A newer unusable row, with nothing usable beside it, is still an error.
+	bad := adGuardRow(base.Add(time.Minute), "")
+	h.fake.add(bad)
+	h.poll(1)
+	h.wantHealth("error")
+	h.fake.add(adGuardRow(base.Add(2*time.Minute), "after.example"))
+	h.poll(1)
+	h.wantStored(5)
+	h.wantHealth("healthy")
+}
+
+// An appliance clock more than an hour ahead never sets the watermark. That must not
+// read as a restart on every poll.
+func TestAdGuardClockFarAheadDoesNotRestartCatchUp(t *testing.T) {
+	h := newAdGuardHarness(t)
+	ahead := time.Now().UTC().Add(3 * time.Hour).Truncate(time.Second)
+	h.fake.add(adGuardRows(ahead, "before", 3)...)
+	h.poll(1)
+	h.restartCore()
+	h.fake.add(adGuardRows(ahead.Add(time.Minute), "outage", 2400)...)
+	h.poll(3)
+	h.wantStored(3 + 2400)
+
+	h.fake.hook(nil) // resets the request count
+	h.poll(1)
+	if h.fake.requests != adGuardMaxQueries/adGuardPageSize {
+		t.Fatalf("an idle poll made %d requests, want %d", h.fake.requests, adGuardMaxQueries/adGuardPageSize)
+	}
+	h.fake.add(adGuardRow(ahead.Add(time.Hour), "live.example"))
+	h.poll(1)
+	h.wantStored(3 + 2400 + 1)
+	h.wantHealth("healthy")
+}
+
+// The last allowed attempt can fail after everything reachable was already stored.
+func TestAdGuardFailedLastCatchUpBatchReportsAGapOnlyWithUnseenRows(t *testing.T) {
+	for name, missed := range map[string]int{"everything stored": 0, "rows missed": 2500} {
+		t.Run(name, func(t *testing.T) {
+			h := newAdGuardHarness(t)
+			base := adGuardBase()
+			h.fake.add(adGuardRow(base.Add(-time.Hour), "oldest.example"))
+			h.poll(1)
+			for i := range 3 { // Below the bound, so that all of it is stored.
+				h.fake.add(adGuardRows(base.Add(time.Duration(i)*time.Minute), fmt.Sprintf("before-%d", i), 900)...)
+				h.poll(1)
+			}
+			h.wantStored(1 + 2700)
+			h.fake.add(adGuardRows(base.Add(time.Hour), "missed", missed)...)
+			h.restartCore()
+			h.poll(1) // newest batch and one older batch
+			h.poller.catchUpLeft = 1
+			h.fake.hook(func(_ int, w http.ResponseWriter, r *http.Request) bool {
+				if r.URL.Query().Get("older_than") == h.poller.catchUpCursor {
+					w.WriteHeader(http.StatusInternalServerError)
+					return true
+				}
+				return false
+			})
+			h.poll(1)
+			if h.poller.catchUpLeft != 0 || !strings.Contains(h.activity(), "catch-up attempt failed") {
+				t.Fatalf("the last attempt did not fail as arranged: %s", h.activity())
+			}
+			if got, want := strings.Contains(h.activity(), "coverage gap"), missed > 0; got != want {
+				t.Fatalf("gap reported = %v, want %v: %s", got, want, h.activity())
+			}
+		})
+	}
+}
+
 func FuzzAdGuardResponseDecode(f *testing.F) {
 	for _, file := range []string{"querylog-v0.107.80.json", "querylog-v1.0.x.json"} {
 		body, err := os.ReadFile(filepath.Join("testdata", "adguard", file))
