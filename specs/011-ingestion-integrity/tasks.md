@@ -120,7 +120,10 @@ when its verification has been run on the branch that holds the work.
 - [x] T5.6 — Write the report and check it in CI.
       Files: `.github/workflows/validation.yml`
       Verify: the workflow's commands, run locally
-- [ ] T5.7 — Record baseline benchmarks with the machine they ran on.
+- [x] T5.7 — Record baseline benchmarks with the machine they ran on.
+      Files: `scripts/bench-baseline.sh`, `specs/011-ingestion-integrity/baseline.md`
+      Verify: three alternating runs against `main`. Raspberry Pi 4 and SMB hardware stay
+      open below
 
 ## Open after all packages
 
