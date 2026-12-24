@@ -61,6 +61,10 @@ It rejects the event only if the remaining metadata is too large by itself.
 Whenever Core shortens `dns_answers` or `dns_answer_records` it also sets
 `dns_answers_truncated`, the flag that a sensor sends for the same reason.
 
+Limits on stored answers do not limit detection. When Core shortens the answers or
+records of an event, it looks up the first 1,024 different values it received in threat
+intelligence, and adds up to 32 matches beyond those that the stored answers give.
+
 ## Go type
 
 `processing.ProcessRecordResult` gains two fields. A rejected record has no `Err`.

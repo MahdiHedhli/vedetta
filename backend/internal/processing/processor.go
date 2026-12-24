@@ -213,7 +213,7 @@ func (processor *Processor) processRecord(ctx context.Context, envelope IngressE
 	event.Origin = strings.TrimSpace(envelope.Origin)
 	event.SensorID = strings.TrimSpace(envelope.SensorID)
 
-	observables := ExtractObservables(event)
+	observables := processor.eventObservables(event, envelope, now)
 	// Strong IOC evaluation is deliberately complete before any device or benign
 	// context is applied. Context can explain or suppress; it cannot erase or
 	// demote this evidence.

@@ -249,7 +249,8 @@ One record over a limit never affects the rest of its batch.
 
 A shortened event names the affected fields in
 `metadata._vedetta.source.truncated_fields`, and one whose DNS answers were cut also
-has `metadata.dns_answers_truncated`. The other reject reasons are
+has `metadata.dns_answers_truncated`. Threat intelligence is still checked against the
+first 1,024 different answers received, so a finding can name one that is not stored. The other reject reasons are
 `missing_client`, `missing_domain`, `unsupported_event_type`,
 `missing_event_identity`, `malformed_record`, and `request_too_large`.
 

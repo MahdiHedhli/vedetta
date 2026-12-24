@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/vedetta-network/vedetta/backend/internal/models"
@@ -73,22 +75,73 @@ func ExtractObservables(event models.Event) []models.Observable {
 	// types may carry the same key, but only a DNS response gives it this meaning.
 	if event.EventType == "dns_query" {
 		domain := normalizeObservable(ObservableDomain, event.Domain)
-		for _, value := range serviceBindingValues(meta["dns_answer_records"]) {
+		for _, value := range serviceBindingValues(meta["dns_answer_records"], false) {
 			if normalizeObservable(ObservableDomain, value) != domain {
 				addAnswer(value)
 			}
 		}
 	}
 
-	seen := make(map[string]struct{}, len(values))
-	out := make([]models.Observable, 0, len(values))
+	return uniqueObservables(values, len(values))
+}
+
+// uniqueObservables returns the first limit different observables.
+func uniqueObservables(values []models.Observable, limit int) []models.Observable {
+	seen := make(map[models.Observable]struct{}, min(len(values), limit))
+	out := make([]models.Observable, 0, min(len(values), limit))
 	for _, observable := range values {
-		key := observable.Type + "\x00" + observable.Value
-		if _, ok := seen[key]; ok {
+		if len(out) == limit {
+			break
+		}
+		if _, ok := seen[observable]; ok {
 			continue
 		}
-		seen[key] = struct{}{}
+		seen[observable] = struct{}{}
 		out = append(out, observable)
+	}
+	return out
+}
+
+// answerObservables returns what the answers and records of a DNS event refer to,
+// as received. The size of the request bounds the input.
+func answerObservables(event models.Event, answers, records any) []models.Observable {
+	received := stringValues(answers)
+	if event.EventType == "dns_query" {
+		received = append(received, serviceBindingValues(records, true)...)
+	}
+	domain := normalizeObservable(ObservableDomain, event.Domain)
+	values := make([]models.Observable, 0, len(received))
+	for _, value := range received {
+		if len(value) > MaxDomainBytes {
+			continue // neither an address nor a name
+		}
+		kind := ObservableCNAME
+		if net.ParseIP(strings.TrimSpace(value)) != nil {
+			kind = ObservableDestinationIP
+		}
+		if value = normalizeObservable(kind, value); value != "" && value != domain {
+			values = append(values, models.Observable{Type: kind, Value: value})
+		}
+	}
+	return uniqueObservables(values, maxMatchedAnswers)
+}
+
+// eventObservables returns the event's observables and, if its answers were
+// shortened, those among the received ones that threat intelligence lists. It adds
+// at most as many as can be stored, because each match costs database work.
+func (processor *Processor) eventObservables(event models.Event, envelope IngressEnvelope, now time.Time) []models.Observable {
+	out := ExtractObservables(event)
+	limit := len(out) + MaxAnswers
+	for _, observable := range envelope.receivedAnswers {
+		if len(out) == limit {
+			break
+		}
+		if slices.Contains(out, observable) {
+			continue
+		}
+		if len(threatIntelEvidence(processor.threats, event, []models.Observable{observable}, now)) > 0 {
+			out = append(out, observable)
+		}
 	}
 	return out
 }
@@ -96,15 +149,22 @@ func ExtractObservables(event models.Event) []models.Observable {
 // serviceBindingValues returns the targets and address hints of the SVCB and HTTPS
 // records in a dns_answer_records list. A response can consist of these alone, and
 // then they are the only sign of where the client was sent. Anything that does not
-// have the expected form is skipped.
-func serviceBindingValues(value any) []string {
+// have the expected form is skipped. Unless asReceived is set, only what the storage
+// limits allow is read.
+func serviceBindingValues(value any, asReceived bool) []string {
 	records, _ := value.([]any)
+	if !asReceived {
+		records = records[:min(len(records), MaxAnswerRecords)]
+	}
 	var out []string
-	for _, item := range records[:min(len(records), MaxAnswerRecords)] {
+	for _, item := range records {
 		record, _ := item.(map[string]any)
 		kind, _ := record["type"].(string)
 		data, _ := record["data"].(string)
 		if strings.EqualFold(kind, "HTTPS") || strings.EqualFold(kind, "SVCB") {
+			if !asReceived {
+				data, _ = truncateUTF8(data, MaxAnswerBytes)
+			}
 			out = append(out, parseServiceBinding(data)...)
 		}
 	}
@@ -114,8 +174,7 @@ func serviceBindingValues(value any) []string {
 // parseServiceBinding reads "priority target key=value ...", where a list value is
 // separated by commas and may be quoted.
 func parseServiceBinding(data string) []string {
-	data, _ = truncateUTF8(data, MaxAnswerBytes)
-	if len(data) > MaxAnswerBytes-utf8.UTFMax {
+	if len(data) > MaxAnswerBytes-utf8.UTFMax && len(data) <= MaxAnswerBytes {
 		// The text was probably cut here or at the source, and the start of an
 		// address can be another valid address. Keep only complete values.
 		data = data[:max(strings.LastIndexAny(data, " ,"), 0)]

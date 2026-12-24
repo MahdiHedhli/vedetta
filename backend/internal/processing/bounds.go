@@ -28,12 +28,20 @@ const (
 	MaxTagBytes           = 64
 	MaxRawLogBytes        = 8 << 10
 	MaxEventMetadataBytes = 64 << 10
+
+	// maxMatchedAnswers is how many different answers of one event are looked up in
+	// threat intelligence, stored or not.
+	maxMatchedAnswers = 1024
 )
 
 // BoundResult says what BoundEvent did to one event.
 type BoundResult struct {
 	RejectReason string   // empty when the event is within limits
 	Truncated    []string // fields that were shortened
+
+	// received holds the observables of answers that were shortened, taken from
+	// what the source sent.
+	received []models.Observable
 }
 
 // BoundEvent enforces the per-event limits on untrusted input. It shortens event
@@ -43,6 +51,7 @@ func BoundEvent(event *models.Event) BoundResult {
 		return BoundResult{RejectReason: reason}
 	}
 	var truncated []string
+	var received []models.Observable
 	if tags, cut := boundStrings(event.Tags, MaxTags, MaxTagBytes); cut {
 		event.Tags = tags
 		truncated = append(truncated, "tags")
@@ -66,16 +75,20 @@ func BoundEvent(event *models.Event) BoundResult {
 		if process, ok := metadata["process"].(string); ok && len(process) > MaxProcessBytes {
 			return BoundResult{RejectReason: RejectFieldTooLong}
 		}
+		answers, records := metadata["dns_answers"], metadata["dns_answer_records"]
 		fields := boundMetadata(metadata)
 		if len(fields) > 0 || len(event.Metadata) > budget {
 			event.Metadata, fields = fitMetadata(metadata, fields, budget)
 			truncated = append(truncated, fields...)
 		}
+		if metadata[answersCutKey] == true && len(fields) > 0 {
+			received = answerObservables(*event, answers, records)
+		}
 	}
 	if len(event.Metadata) > budget {
 		return BoundResult{RejectReason: RejectMetadataTooLarge}
 	}
-	return BoundResult{Truncated: truncated}
+	return BoundResult{Truncated: truncated, received: received}
 }
 
 // CheckEventScalars reports why an event's identifying fields are unusable, or
@@ -107,6 +120,7 @@ func applyIngressBounds(event *models.Event, envelope *IngressEnvelope, result *
 		result.RejectReason = bound.RejectReason
 		return false
 	}
+	envelope.receivedAnswers = bound.received
 	if len(bound.Truncated) > 0 {
 		result.TruncatedFields = bound.Truncated
 		// The caller owns its map; record the marker in a copy.
@@ -177,7 +191,8 @@ func shortenBy(value any, excess int) any {
 	return nil
 }
 
-// boundMetadata shortens known list and log fields and names them.
+// boundMetadata shortens known list and log fields and names them. It replaces the
+// lists it shortens, so the caller can still read the received ones.
 func boundMetadata(metadata map[string]any) []string {
 	var truncated []string
 	for _, key := range []string{"dns_answers", "dns_original_answers"} {
@@ -190,17 +205,23 @@ func boundMetadata(metadata map[string]any) []string {
 		cut := len(records) > MaxAnswerRecords
 		if cut {
 			records = records[:MaxAnswerRecords]
-			metadata["dns_answer_records"] = records
 		}
-		for _, item := range records {
+		records = slices.Clone(records)
+		for i, item := range records {
 			record, ok := item.(map[string]any)
 			if !ok {
 				continue
 			}
-			cut = boundStringKey(record, "data", MaxAnswerBytes) || cut
-			cut = boundStringKey(record, "type", MaxScalarBytes) || cut
+			record = maps.Clone(record)
+			long := boundStringKey(record, "data", MaxAnswerBytes)
+			long = boundStringKey(record, "type", MaxScalarBytes) || long
+			if long {
+				records[i] = record
+				cut = true
+			}
 		}
 		if cut {
+			metadata["dns_answer_records"] = records
 			truncated = append(truncated, "dns_answer_records")
 		}
 	}
@@ -222,6 +243,7 @@ func boundAnswers(value any) (any, bool) {
 		if cut {
 			value = value[:MaxAnswers]
 		}
+		value = slices.Clone(value)
 		for i, item := range value {
 			if text, ok := item.(string); ok {
 				if short, shortened := truncateUTF8(text, MaxAnswerBytes); shortened {

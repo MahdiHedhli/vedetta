@@ -19,6 +19,9 @@ type IngressEnvelope struct {
 	SensorID   string
 	ReceivedAt time.Time
 	SourceMeta map[string]any
+
+	// receivedAnswers is set by the processor when it shortens an event's answers.
+	receivedAnswers []models.Observable
 }
 
 type ProcessRecordResult struct {
