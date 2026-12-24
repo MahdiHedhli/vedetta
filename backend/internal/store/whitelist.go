@@ -2,9 +2,9 @@ package store
 
 import (
 	"fmt"
-	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/vedetta-network/vedetta/backend/internal/models"
@@ -94,7 +94,7 @@ func (db *DB) IsDomainWhitelisted(domain string) bool {
 	if domain == "" {
 		return false
 	}
-	domain = strings.ToLower(strings.TrimSpace(domain))
+	domain = normalizeRuleDomain(domain)
 
 	rows, err := db.Query(`
 		SELECT domain_pattern 
@@ -166,43 +166,58 @@ func (db *DB) IsEventWhitelisted(tags []string, sourceIP string) (string, bool) 
 // source IP patterns (e.g. "192.0.2.10", "192.0.2.*").
 func matchesIPPattern(ip, pattern string) bool {
 	pattern = strings.TrimSpace(pattern)
-	if pattern == "" {
-		return false
-	}
-	if pattern == ip {
-		return true
-	}
-	// Build a regex, quoting literal runs and translating glob tokens so that
-	// "192.0.2.*" matches "192.0.2.45" correctly (dots stay literal).
-	var b strings.Builder
-	b.WriteString("^")
-	for _, r := range pattern {
-		switch r {
-		case '*':
-			b.WriteString(".*")
-		case '?':
-			b.WriteString(".")
-		default:
-			b.WriteString(regexp.QuoteMeta(string(r)))
-		}
-	}
-	b.WriteString("$")
-	matched, _ := regexp.MatchString(b.String(), ip)
-	return matched
+	return pattern != "" && matchesGlob(ip, pattern)
 }
 
-// matchesDomainPattern supports simple wildcard matching (* and ?).
+// matchesDomainPattern compares names without regard to case or a trailing dot.
+// A pattern without wildcards matches that name only. "*.x.example" matches every
+// name below x.example but not x.example itself, which needs its own rule.
 func matchesDomainPattern(domain, pattern string) bool {
-	pattern = strings.ToLower(strings.TrimSpace(pattern))
-	if pattern == "" {
+	domain, pattern = normalizeRuleDomain(domain), normalizeRuleDomain(pattern)
+	if domain == "" || pattern == "" || domain[0] == '.' {
 		return false
 	}
-	// Convert simple glob to Go's path.Match style
-	replacer := strings.NewReplacer("*", ".*", "?", ".")
-	re := "^" + replacer.Replace(regexp.QuoteMeta(pattern)) + "$"
-	matched, _ := regexp.MatchString(re, domain)
-	return matched
+	return matchesGlob(domain, pattern)
 }
+
+func normalizeRuleDomain(value string) string {
+	return strings.TrimSuffix(strings.ToLower(strings.TrimSpace(value)), ".")
+}
+
+// matchesGlob reports whether pattern covers all of value. "*" stands for any run
+// of characters, dots included, "?" for exactly one character, and everything else
+// for itself. It allocates nothing, because every rule is tried on every event.
+func matchesGlob(value, pattern string) bool {
+	v, p := 0, 0
+	star, retry := -1, 0 // the last "*" and where the text after it was last tried
+	for v < len(value) {
+		if p < len(pattern) {
+			switch pattern[p] {
+			case '*':
+				star, retry = p, v
+				p++
+				continue
+			case '?':
+				_, size := utf8.DecodeRuneInString(value[v:])
+				v += size
+				p++
+				continue
+			case value[v]:
+				v++
+				p++
+				continue
+			}
+		}
+		if star < 0 {
+			return false
+		}
+		retry++
+		v, p = retry, star+1
+	}
+	return strings.Trim(pattern[p:], "*") == ""
+}
+
+// SeedDefaultWhitelistRules adds the built-in DNS rules once.
 func (db *DB) SeedDefaultWhitelistRules() error {
 	// Check if the DNS-side default rules already exist. We deliberately scope the
 	// guard to non-firewall defaults: migration 017 seeds firewall-category
