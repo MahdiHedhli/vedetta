@@ -71,15 +71,17 @@ error, and every page is byte-bounded and rejected if the server returns more ro
 requested.
 
 A row that cannot be read, or has no time, client, or name, is skipped and counted in the
-activity log; the other rows on its page are still collected. If no row in a batch is
-usable, the source is marked unhealthy and the watermark stays where it was.
+activity log; the other rows on its page are still collected. If a batch has rows newer
+than the watermark and no usable row, the source is marked unhealthy and the watermark
+stays where it was. The same applies when no time in a batch can be read, because those
+rows may be new.
 
 ### Answers
 
 `dns_answers` holds up to 32 answer values as AdGuard Home reports them.
 `dns_answer_records` holds the type, TTL, and printable text (at most 255 bytes) of up to
-16 of them, in the same shape as the sensor's records. TXT records are stored there as
-`length=N` only. `dns_answers_truncated` is set when anything was left out or cut. HTTPS
+16 of them, in the same shape as the sensor's records. TXT records appear there as
+`length=N` only; `dns_answers` still holds their text. `dns_answers_truncated` is set when anything was left out or cut. HTTPS
 and SVCB data uses AdGuard Home's text form, which quotes parameter values
 (`1 . alpn="h2,h3"`); the sensor writes them without quotes.
 
@@ -92,17 +94,24 @@ The watermark and cursors are kept in memory. After a Core restart:
 - Each poll then also re-reads one older batch of up to 1,000 rows, for up to 10 batches,
   until it reaches the oldest AdGuard event Core has stored or the end of the retained log.
   Rows already stored are recognised by ID and not added again.
-- If the limit is reached while a batch still held unseen rows, the activity log reports a
-  coverage gap. With the defaults, that means more than about 11,000 queries were logged
+- Older rows are processed after the newest ones. Their events keep their own time.
+- If the limit is reached and the last batch read still held unseen rows, the activity log
+  reports a coverage gap. With the defaults, that means more than about 11,000 queries were logged
   while Core was stopped.
 
 If AdGuard Home's own log is emptied and its clock comes back earlier than the last
 collected query, Core reports this and starts again from the newest rows.
 
-Known limits: AdGuard Home's cursor is a timestamp, so rows that share the exact
-nanosecond of the last row on a page are not returned on the next page. Rows dated more
-than one hour ahead of Core are collected but never move the watermark, so an appliance
-whose clock is that far ahead is read from its newest rows on every poll.
+Known limits:
+
+- AdGuard Home's cursor is a timestamp, so rows that share the exact nanosecond of the
+  last row on a page are not returned on the next page.
+- Rows dated more than one hour ahead of Core are collected but never move the watermark.
+  An appliance whose clock is that far ahead is read from its newest 1,000 rows on every
+  poll, and more than 1,000 queries between two polls leave a gap.
+- If the appliance's clock steps back while its log is kept, new rows are dated before the
+  watermark and are not collected until the clock passes it again, or until the newest
+  1,000 rows all date from after the step.
 
 ### Tested Versions
 
@@ -121,6 +130,11 @@ All of these tags accept HTTP Basic authentication for the query log. The
 1.0.1 to 1.0.3 source still accepts it. Event IDs do not depend on `rule`, `filterId`, or
 the client's display name, so upgrading AdGuard Home from 0.107 or renaming a device does
 not store retained rows twice.
+
+Core releases before this one did include them. Rows they stored are still recognised after
+upgrading Core, AdGuard Home, or both at once. The exception is a client renamed between
+the old Core's last poll and the new Core's first one: its retained rows are stored a second
+time.
 
 To test against your own installation, run this from `backend/`. It only reads the query
 log and prints counts, not rows, addresses, or credentials:

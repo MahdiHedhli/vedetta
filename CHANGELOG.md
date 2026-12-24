@@ -29,6 +29,8 @@ Public-beta hardening. Highlights in flight:
   (telemetry ships **on by default, opt-out**); only the central threat-network is
   behind a `community` profile.
 - Removed a large binary from version control; corrected landing-page claims.
+- The AdGuard Home poller reads the 1.0 query log, recovers queries logged while Core was
+  stopped, and skips unreadable rows instead of failing the whole page.
 
 ### Added
 - Core now accounts for every record it receives. Rows that were skipped or merged
