@@ -100,10 +100,12 @@ Table `collection_source_counters`, migration 031. The key matches collection he
 | `received_total`, `inserted_total`, `duplicate_total`, `rejected_total`, `merged_total`, `failed_total`, `truncated_total`, `source_dropped_total`, `capture_dropped_total` | `INTEGER NOT NULL DEFAULT 0` |
 | `source_epoch` | `TEXT NOT NULL DEFAULT ''` |
 | `source_dropped_seen`, `capture_dropped_seen` | `INTEGER NOT NULL DEFAULT 0` |
+| `previous_epoch` | `TEXT NOT NULL DEFAULT ''` |
+| `previous_source_dropped_seen`, `previous_capture_dropped_seen` | `INTEGER NOT NULL DEFAULT 0` |
 | `last_reject_reason` | `TEXT NOT NULL DEFAULT ''` |
 | `updated_at` | `TIMESTAMP NOT NULL` |
 
-The last two groups support the [sensor health report](sensor-health.md).
+The epoch and `seen` columns support the [sensor health report](sensor-health.md).
 
 ## Detection health
 

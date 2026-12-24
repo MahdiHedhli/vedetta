@@ -7,7 +7,8 @@
 --
 -- source_dropped/capture_dropped count what a sensor discarded before delivery.
 -- Sensors report totals since process start; source_epoch and the *_seen columns
--- hold the last report so that only the difference is added.
+-- hold the last report so that only the difference is added. The previous_* columns
+-- hold the same for the epoch before it, whose last report may arrive late.
 CREATE TABLE IF NOT EXISTS collection_source_counters (
     source_id             TEXT PRIMARY KEY,
     received_total        INTEGER NOT NULL DEFAULT 0,
@@ -22,6 +23,9 @@ CREATE TABLE IF NOT EXISTS collection_source_counters (
     source_epoch          TEXT NOT NULL DEFAULT '',
     source_dropped_seen   INTEGER NOT NULL DEFAULT 0,
     capture_dropped_seen  INTEGER NOT NULL DEFAULT 0,
+    previous_epoch                TEXT NOT NULL DEFAULT '',
+    previous_source_dropped_seen  INTEGER NOT NULL DEFAULT 0,
+    previous_capture_dropped_seen INTEGER NOT NULL DEFAULT 0,
     last_reject_reason    TEXT NOT NULL DEFAULT '',
     updated_at            TIMESTAMP NOT NULL
 );

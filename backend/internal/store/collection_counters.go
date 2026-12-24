@@ -41,6 +41,9 @@ const collectionCountersDDL = `CREATE TABLE IF NOT EXISTS collection_source_coun
     source_epoch          TEXT NOT NULL DEFAULT '',
     source_dropped_seen   INTEGER NOT NULL DEFAULT 0,
     capture_dropped_seen  INTEGER NOT NULL DEFAULT 0,
+    previous_epoch                TEXT NOT NULL DEFAULT '',
+    previous_source_dropped_seen  INTEGER NOT NULL DEFAULT 0,
+    previous_capture_dropped_seen INTEGER NOT NULL DEFAULT 0,
     last_reject_reason    TEXT NOT NULL DEFAULT '',
     updated_at            TIMESTAMP NOT NULL
 )`
@@ -120,7 +123,8 @@ func (db *DB) AddCollectionCounters(ctx context.Context, sourceID string, delta 
 // ApplyCollectionDropReport folds a source's own loss totals into its counters.
 // Within one epoch only growth is added; a new epoch starts again from zero, so
 // its whole value is new. A lower value in the same epoch is a stale report and
-// leaves both the total and the baseline alone.
+// leaves both the total and the baseline alone. The last two epochs are remembered,
+// so reports may alternate between them without counting a loss twice.
 func (db *DB) ApplyCollectionDropReport(ctx context.Context, sourceID string, report CollectionDropReport, at time.Time) error {
 	sourceID = strings.TrimSpace(sourceID)
 	if sourceID == "" || report.Epoch == "" {
@@ -130,6 +134,15 @@ func (db *DB) ApplyCollectionDropReport(ctx context.Context, sourceID string, re
 		report.CaptureDropped < 0 || report.CaptureDropped > maxCollectionCounter {
 		return fmt.Errorf("apply collection drop report for %s: value is out of range", sourceID)
 	}
+	// baseline is what was already counted for the reported epoch.
+	baseline := func(column string) string {
+		return `CASE excluded.source_epoch WHEN source_epoch THEN ` + column +
+			` WHEN previous_epoch THEN previous_` + column + ` ELSE 0 END`
+	}
+	// The current epoch becomes the previous one when the report is for another.
+	previous := func(column, kept string) string {
+		return `CASE excluded.source_epoch WHEN source_epoch THEN ` + kept + ` ELSE ` + column + ` END`
+	}
 	// Every right-hand side reads the row as it was before this statement.
 	_, err := db.ExecContext(ctx, `
 		INSERT INTO collection_source_counters
@@ -137,18 +150,15 @@ func (db *DB) ApplyCollectionDropReport(ctx context.Context, sourceID string, re
 			 source_dropped_seen, capture_dropped_seen, updated_at)
 		VALUES (?1, ?2, ?3, ?4, ?2, ?3, ?5)
 		ON CONFLICT(source_id) DO UPDATE SET
-			source_dropped_total = MIN(source_dropped_total + CASE
-				WHEN source_epoch <> excluded.source_epoch THEN excluded.source_dropped_seen
-				ELSE MAX(excluded.source_dropped_seen - source_dropped_seen, 0) END, ?6),
-			capture_dropped_total = MIN(capture_dropped_total + CASE
-				WHEN source_epoch <> excluded.source_epoch THEN excluded.capture_dropped_seen
-				ELSE MAX(excluded.capture_dropped_seen - capture_dropped_seen, 0) END, ?6),
-			source_dropped_seen = CASE
-				WHEN source_epoch <> excluded.source_epoch THEN excluded.source_dropped_seen
-				ELSE MAX(excluded.source_dropped_seen, source_dropped_seen) END,
-			capture_dropped_seen = CASE
-				WHEN source_epoch <> excluded.source_epoch THEN excluded.capture_dropped_seen
-				ELSE MAX(excluded.capture_dropped_seen, capture_dropped_seen) END,
+			source_dropped_total = MIN(source_dropped_total +
+				MAX(excluded.source_dropped_seen - `+baseline("source_dropped_seen")+`, 0), ?6),
+			capture_dropped_total = MIN(capture_dropped_total +
+				MAX(excluded.capture_dropped_seen - `+baseline("capture_dropped_seen")+`, 0), ?6),
+			source_dropped_seen = MAX(excluded.source_dropped_seen, `+baseline("source_dropped_seen")+`),
+			capture_dropped_seen = MAX(excluded.capture_dropped_seen, `+baseline("capture_dropped_seen")+`),
+			previous_source_dropped_seen = `+previous("source_dropped_seen", "previous_source_dropped_seen")+`,
+			previous_capture_dropped_seen = `+previous("capture_dropped_seen", "previous_capture_dropped_seen")+`,
+			previous_epoch = `+previous("source_epoch", "previous_epoch")+`,
 			source_epoch = excluded.source_epoch,
 			updated_at = excluded.updated_at`,
 		sourceID, report.SourceDropped, report.CaptureDropped, report.Epoch, healthTime(at), maxCollectionCounter)

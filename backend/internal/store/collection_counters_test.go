@@ -80,6 +80,40 @@ func TestCollectionCountersSurviveReopen(t *testing.T) {
 	}
 }
 
+// A heartbeat that arrives after the sensor restarted, or two processes that share an
+// identity, make reports alternate between two epochs. Each loss still counts once.
+func TestDropReportsMayAlternateBetweenTwoEpochs(t *testing.T) {
+	db := openCounterDB(t, true)
+	for i, step := range []struct {
+		epoch                       string
+		source, capture             int64
+		wantSource, wantCaptureLoss int64
+	}{
+		{"a", 100, 10, 100, 10},
+		{"b", 1, 2, 101, 12},
+		{"a", 100, 10, 101, 12}, // late, nothing new
+		{"b", 1, 2, 101, 12},
+		{"a", 105, 11, 106, 13},
+		{"b", 2, 2, 107, 13},
+		{"a", 90, 0, 107, 13}, // lower values are stale here too
+		{"a", 106, 11, 108, 13},
+		{"c", 5, 5, 113, 18}, // replaces b, the older of the two
+		{"a", 106, 11, 113, 18},
+		{"c", 6, 5, 114, 18},
+	} {
+		if err := db.ApplyCollectionDropReport(t.Context(), "sensor:a", CollectionDropReport{Epoch: step.epoch, SourceDropped: step.source, CaptureDropped: step.capture}, time.Time{}); err != nil {
+			t.Fatal(err)
+		}
+		all, err := db.ListCollectionCounters(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := all["sensor:a"]; got.SourceDropped != step.wantSource || got.CaptureDropped != step.wantCaptureLoss {
+			t.Fatalf("step %d (%s): dropped %d/%d, want %d/%d", i, step.epoch, got.SourceDropped, got.CaptureDropped, step.wantSource, step.wantCaptureLoss)
+		}
+	}
+}
+
 func TestCollectionCountersRefuseInvalidInput(t *testing.T) {
 	db := openCounterDB(t, true)
 	ctx := context.Background()

@@ -223,6 +223,7 @@ poll that delivered the records.
 | `source_dropped_total` | Records a sensor discarded before delivery |
 | `capture_dropped_total` | Packets the sensor's kernel or interface dropped |
 | `source_epoch`, `source_dropped_seen`, `capture_dropped_seen` | Last sensor report, kept so that only its growth is added |
+| `previous_epoch`, `previous_source_dropped_seen`, `previous_capture_dropped_seen` | The same for the sensor process before it, whose last report may arrive late |
 | `last_reject_reason` | Most recent reject reason |
 | `updated_at` | Last change |
 
@@ -344,7 +345,7 @@ The heartbeat body is optional, at most 4 KiB, and answered with 204:
 
 Values are totals since the sensor process started, and `epoch` is 32 hexadecimal
 digits chosen at that start. Core adds only the growth since the last report and
-starts again from zero when the epoch changes. `source_dropped` is the sum of the two
+starts again from zero for an epoch it does not know. It remembers the last two. `source_dropped` is the sum of the two
 `queue_dropped` values and `delivery_dropped`; `unpaired_evicted` is left out, because
 those records are still delivered. The report always applies to the
 authenticated sensor. An unusable report gets a 4xx answer, but the sensor still

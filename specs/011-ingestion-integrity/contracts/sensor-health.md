@@ -44,9 +44,13 @@ For each of the two sums:
 
 | Report | Core does |
 | --- | --- |
-| Same epoch, value the same or higher | Adds the difference |
+| Known epoch, value the same or higher | Adds the difference |
 | New epoch | Adds the full value |
-| Same epoch, lower value | Ignores it |
+| Known epoch, lower value | Ignores it |
+
+Core knows the last two epochs it saw from a sensor. A heartbeat that arrives after the
+sensor restarted, or two processes that share one sensor identity, therefore count each
+loss once. With three or more processes on one identity losses can be counted again.
 
 A repeated heartbeat is therefore counted once. Core does not store `dns.captured` or
 `dns.unpaired_evicted`.
