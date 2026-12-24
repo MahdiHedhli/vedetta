@@ -23,9 +23,6 @@ Public-beta hardening. Highlights in flight:
   retries registration.
 - The UniFi collector's syslog parser again accepts CEF and single-digit-day
   lines; the collector's ingest credential is provisioned from a shared secret.
-- Passive mDNS discovery now decodes captured packets. The feature was enabled by default
-  but had never reported a host; after upgrading, names, services, and models announced
-  over mDNS appear in the device inventory. `--passive-mdns=false` turns it off.
 
 ### Changed
 - The default `docker compose up` stack is Core + collector + frontend + telemetry
@@ -38,6 +35,9 @@ Public-beta hardening. Highlights in flight:
 - Sensor DNS capture decodes SVCB, HTTPS, CAA, and HINFO answers into bounded typed
   records, names those query types, and marks partial answer lists.
 - Sensor heartbeats report cumulative capture, queue, and delivery loss counters.
+- Passive mDNS discovery now decodes captured packets. The feature was enabled by default
+  but had never reported a host; after upgrading, names, services, and models announced
+  over mDNS appear in the device inventory. `--passive-mdns=false` turns it off.
 
 <!-- Add a dated version section here when the first beta tag is cut, e.g.:
 ## [0.1.0-beta.1] - 2026-mm-dd
