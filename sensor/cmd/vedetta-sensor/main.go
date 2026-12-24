@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1033,6 +1034,69 @@ func cloneScanResult(result *netscan.ScanResult) *netscan.ScanResult {
 	return &cloned
 }
 
+// maxHostRequestBytes is the encoded size at which a device report is cut. It is half of
+// what Core reads, which leaves room for the fields around the hosts.
+const maxHostRequestBytes = 512 << 10
+
+// deliverHosts passes the hosts to push in order, in parts that fit one request. A part
+// that Core refuses as a request is halved until the refused hosts stand alone. Those
+// are dropped and counted, because sending them again cannot succeed and would hold
+// back the others.
+//
+// Any other error ends the delivery and returns the hosts that are still to be delivered.
+// So does a delivery of several hosts that are all refused: then the hosts are not what
+// is wrong, and dropping them would lose them for a fault that can be repaired.
+func deliverHosts(hosts []netscan.DiscoveredHost, push func([]netscan.DiscoveredHost) error) (remaining []netscan.DiscoveredHost, refused int, err error) {
+	accepted := 0
+	var refusal error
+	defer func() {
+		if refused > 0 {
+			log.Printf("WARNING: dropped %d of %d discovery hosts that Core refused: %v", refused, len(hosts), refusal)
+		}
+	}()
+	for parts := cutHostsBySize(hosts, maxHostRequestBytes); len(parts) > 0; {
+		part := parts[0]
+		err := push(part)
+		_, isRefused := client.RefusedRequestStatus(err)
+		switch {
+		case err == nil:
+			accepted += len(part)
+			parts = parts[1:]
+		case isRefused && len(part) > 1:
+			half := len(part) / 2
+			parts = append([][]netscan.DiscoveredHost{part[:half], part[half:]}, parts[1:]...)
+		case isRefused:
+			refused++
+			refusal = err
+			parts = parts[1:]
+		case accepted == 0:
+			return hosts, 0, err // nothing tells yet whether the hosts were at fault
+		default:
+			return slices.Concat(parts...), refused, err
+		}
+	}
+	if refused > 1 && accepted == 0 {
+		return hosts, 0, fmt.Errorf("every one of %d hosts was refused: %w", len(hosts), refusal)
+	}
+	return nil, refused, nil
+}
+
+// cutHostsBySize cuts the hosts into runs of at most limit encoded bytes each. A host
+// that is larger than that stands alone.
+func cutHostsBySize(hosts []netscan.DiscoveredHost, limit int) [][]netscan.DiscoveredHost {
+	var parts [][]netscan.DiscoveredHost
+	start, size := 0, 0
+	for index, host := range hosts {
+		hostSize := encodedSize(host)
+		if index > start && size+hostSize > limit {
+			parts = append(parts, hosts[start:index])
+			start, size = index, 0
+		}
+		size += hostSize
+	}
+	return append(parts, hosts[start:])
+}
+
 func deliverScanResult(ctx context.Context, core *client.CoreClient, result *netscan.ScanResult, cidr, segment string) error {
 	return deliverScanResultWithConfig(ctx, core, result, cidr, segment, productionScanDeliveryConfig)
 }
@@ -1061,13 +1125,31 @@ func deliverScanResultWithConfig(ctx context.Context, core *client.CoreClient, r
 		cfg.AttemptTimeout = 30 * time.Second
 	}
 
+	_, refused, err := deliverHosts(retained.Hosts, func(hosts []netscan.DiscoveredHost) error {
+		part := *retained
+		part.Hosts = hosts
+		return pushScanUntilAnswered(ctx, core, &part, cidr, segment, cfg)
+	})
+	if err != nil {
+		return err
+	}
+	if refused > 0 {
+		return fmt.Errorf("Core refused %d of %d hosts of the scan result", refused, len(retained.Hosts))
+	}
+	return nil
+}
+
+// pushScanUntilAnswered retries the same hosts through transient failures, within the
+// attempts that cfg allows. It returns nil once Core accepted them, or the error if Core
+// refused the credential or the request, if the attempts ran out, or if ctx ended.
+func pushScanUntilAnswered(ctx context.Context, core *client.CoreClient, result *netscan.ScanResult, cidr, segment string, cfg scanDeliveryConfig) error {
 	backoff := cfg.RetryBaseDelay
 	for attempt := 1; ; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		attemptCtx, cancel := context.WithTimeout(ctx, cfg.AttemptTimeout)
-		err := core.PushDevices(attemptCtx, retained, cidr, segment)
+		err := core.PushDevices(attemptCtx, result, cidr, segment)
 		cancel()
 		if err == nil {
 			return nil
@@ -1077,6 +1159,9 @@ func deliverScanResultWithConfig(ctx context.Context, core *client.CoreClient, r
 		}
 		if client.IsAuthorizationError(err) {
 			return fmt.Errorf("deliver immutable scan result: %w", err)
+		}
+		if _, refused := client.RefusedRequestStatus(err); refused {
+			return err
 		}
 		if cfg.MaxAttempts > 0 && attempt >= cfg.MaxAttempts {
 			return fmt.Errorf("deliver immutable scan result exhausted %d attempts: %w", attempt, err)
@@ -1533,7 +1618,7 @@ func pushDNSQueriesWithConfig(core *client.CoreClient, queries <-chan dnscap.Que
 	emit := func(captured []dnscap.Query) {
 		for _, query := range captured {
 			record := capturedDNSQuery(query)
-			size := encodedDNSRecordSize(record)
+			size := encodedSize(record)
 			if readyBytes+size > cfg.BatchBytes {
 				flushReady()
 			}
@@ -1585,8 +1670,8 @@ func pushDNSQueriesWithConfig(core *client.CoreClient, queries <-chan dnscap.Que
 	}
 }
 
-// encodedDNSRecordSize is the space a record takes in a request, with its separator.
-func encodedDNSRecordSize(record dnscap.DNSQuery) int {
+// encodedSize is the space a record takes in a request, with its separator.
+func encodedSize(record any) int {
 	encoded, err := client.EncodeJSON(record)
 	if err != nil {
 		return 0 // the request itself reports what cannot be encoded
@@ -1831,8 +1916,10 @@ func latestHostObservation(hosts []netscan.DiscoveredHost, fallback time.Time) t
 }
 
 type hostDeliveryResult struct {
-	batch []netscan.DiscoveredHost
-	err   error
+	batch     []netscan.DiscoveredHost
+	remaining []netscan.DiscoveredHost // still to be delivered after err
+	refused   int                      // dropped because Core will not take them
+	err       error
 }
 
 func pushPassiveHosts(core *client.CoreClient, cidr string, observations <-chan netscan.DiscoveredHost, dropped *atomic.Int64) {
@@ -1912,13 +1999,14 @@ func pushPassiveHostsWithConfig(core *client.CoreClient, cidr string, observatio
 		flushRequested = forceDrain && len(pending.hosts) > 0
 		batch := append([]netscan.DiscoveredHost(nil), inflight...)
 		go func() {
-			attemptCtx, cancel := context.WithTimeout(deliveryCtx, cfg.AttemptTimeout)
-			defer cancel()
-			result := &netscan.ScanResult{
-				Hosts: batch, ScanTime: latestHostObservation(batch, cfg.Now()), Duration: 0,
-			}
-			err := core.PushDevices(attemptCtx, result, cidr, "default")
-			results <- hostDeliveryResult{batch: batch, err: err}
+			remaining, refused, err := deliverHosts(batch, func(hosts []netscan.DiscoveredHost) error {
+				attemptCtx, cancel := context.WithTimeout(deliveryCtx, cfg.AttemptTimeout)
+				defer cancel()
+				return core.PushDevices(attemptCtx, &netscan.ScanResult{
+					Hosts: hosts, ScanTime: latestHostObservation(hosts, cfg.Now()), Duration: 0,
+				}, cidr, "default")
+			})
+			results <- hostDeliveryResult{batch: batch, remaining: remaining, refused: refused, err: err}
 		}()
 	}
 	requeue := func(batch []netscan.DiscoveredHost) {
@@ -1952,12 +2040,13 @@ func pushPassiveHostsWithConfig(core *client.CoreClient, cidr string, observatio
 			flushRequested = true
 		case result := <-results:
 			inflight = nil
+			countDropped(int64(result.refused))
 			if result.err != nil {
 				if client.IsAuthorizationError(result.err) {
 					if cfg.OnAuthorizationError != nil {
 						cfg.OnAuthorizationError(result.err)
 					}
-					abandoned := int64(len(result.batch) + len(pending.hosts))
+					abandoned := int64(len(result.remaining) + len(pending.hosts))
 					countDropped(abandoned)
 					log.Printf("WARNING: discovery delivery stopped after Core rejected the sensor credential; abandoning %d retained hosts and safely draining new observations until restart/reset: %v", abandoned, result.err)
 					if observations != nil {
@@ -1967,8 +2056,8 @@ func pushPassiveHostsWithConfig(core *client.CoreClient, cidr string, observatio
 					}
 					return
 				}
-				log.Printf("Failed to push %d discovery hosts to Core (retained for retry in %s): %v", len(result.batch), backoff, result.err)
-				requeue(result.batch)
+				log.Printf("Failed to push %d discovery hosts to Core (retained for retry in %s): %v", len(result.remaining), backoff, result.err)
+				requeue(result.remaining)
 				flushRequested = true
 				retryTimer = time.NewTimer(backoff)
 				retryC = retryTimer.C
@@ -1979,7 +2068,7 @@ func pushPassiveHostsWithConfig(core *client.CoreClient, cidr string, observatio
 					}
 				}
 			} else {
-				log.Printf("Pushed %d discovery hosts to Core", len(result.batch))
+				log.Printf("Pushed %d discovery hosts to Core", len(result.batch)-result.refused)
 				backoff = cfg.RetryBaseDelay
 			}
 		case <-retryC:
