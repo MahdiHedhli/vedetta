@@ -1270,6 +1270,7 @@ func runScanWithConfig(ctx context.Context, scanner *netscan.Scanner, core *clie
 // first line of overload protection.
 type dnsPushConfig struct {
 	BatchSize            int
+	BatchBytes           int // encoded size at which a batch is cut early
 	QueuedBatches        int
 	MaxUnpaired          int
 	PairWindow           time.Duration
@@ -1281,8 +1282,12 @@ type dnsPushConfig struct {
 	OnAuthorizationError func(error)
 }
 
+// defaultDNSBatchBytes keeps an ordinary request well below Core's 5 MiB limit.
+const defaultDNSBatchBytes = 1 << 20
+
 var productionDNSPushConfig = dnsPushConfig{
 	BatchSize:          100,
+	BatchBytes:         defaultDNSBatchBytes,
 	QueuedBatches:      10,
 	MaxUnpaired:        512,
 	PairWindow:         2 * time.Second,
@@ -1474,6 +1479,9 @@ func pushDNSQueriesWithConfig(core *client.CoreClient, queries <-chan dnscap.Que
 	if cfg.BatchSize <= 0 {
 		cfg.BatchSize = 100
 	}
+	if cfg.BatchBytes <= 0 {
+		cfg.BatchBytes = defaultDNSBatchBytes
+	}
 	if cfg.QueuedBatches <= 0 {
 		cfg.QueuedBatches = 1
 	}
@@ -1514,19 +1522,26 @@ func pushDNSQueriesWithConfig(core *client.CoreClient, queries <-chan dnscap.Que
 			log.Printf("WARNING: DNS delivery queue full while Core is unavailable; dropped %d newly captured records (total %d)", len(immutable), dropped)
 		}
 	}
-	emit := func(captured []dnscap.Query) {
-		for _, query := range captured {
-			ready = append(ready, capturedDNSQuery(query))
-			if len(ready) == cfg.BatchSize {
-				enqueueChunk(ready)
-				ready = make([]dnscap.DNSQuery, 0, cfg.BatchSize)
-			}
-		}
-	}
+	readyBytes := 0
 	flushReady := func() {
 		if len(ready) > 0 {
 			enqueueChunk(ready)
 			ready = make([]dnscap.DNSQuery, 0, cfg.BatchSize)
+			readyBytes = 0
+		}
+	}
+	emit := func(captured []dnscap.Query) {
+		for _, query := range captured {
+			record := capturedDNSQuery(query)
+			size := encodedDNSRecordSize(record)
+			if readyBytes+size > cfg.BatchBytes {
+				flushReady()
+			}
+			ready = append(ready, record)
+			readyBytes += size
+			if len(ready) == cfg.BatchSize {
+				flushReady()
+			}
 		}
 	}
 
@@ -1570,30 +1585,30 @@ func pushDNSQueriesWithConfig(core *client.CoreClient, queries <-chan dnscap.Que
 	}
 }
 
+// encodedDNSRecordSize is the space a record takes in a request, with its separator.
+func encodedDNSRecordSize(record dnscap.DNSQuery) int {
+	encoded, err := client.EncodeJSON(record)
+	if err != nil {
+		return 0 // the request itself reports what cannot be encoded
+	}
+	return len(encoded) + 1
+}
+
+// deliverDNSBatches delivers batches in order. A batch that Core refuses as a request
+// is halved until the refused records stand alone; those are dropped, because sending
+// them again cannot succeed and would hold back everything behind them.
 func deliverDNSBatches(ctx context.Context, core *client.CoreClient, batches <-chan []dnscap.DNSQuery, cfg dnsPushConfig, authorizationRejected chan<- error) {
+	refused := 0
 	for queries := range batches {
-		request := dnscap.DNSPushRequest{SensorID: core.SensorID, Queries: queries}
-		backoff := cfg.RetryBaseDelay
-		if backoff <= 0 {
-			backoff = 500 * time.Millisecond
-		}
-		maxBackoff := cfg.RetryMaxDelay
-		if maxBackoff < backoff {
-			maxBackoff = backoff
-		}
-		for {
-			attemptTimeout := cfg.AttemptTimeout
-			if attemptTimeout <= 0 {
-				attemptTimeout = 5 * time.Second
-			}
-			attemptCtx, cancel := context.WithTimeout(ctx, attemptTimeout)
-			err := core.PushDNS(attemptCtx, request)
-			cancel()
-			if err == nil {
-				log.Printf("Pushed %d DNS records to Core", len(queries))
-				break
-			}
-			if client.IsAuthorizationError(err) {
+		for parts := [][]dnscap.DNSQuery{queries}; len(parts) > 0; {
+			part := parts[0]
+			parts = parts[1:]
+			err := pushDNSUntilAnswered(ctx, core, part, cfg)
+			status, isRefused := client.RefusedRequestStatus(err)
+			switch {
+			case err == nil:
+				log.Printf("Pushed %d DNS records to Core", len(part))
+			case client.IsAuthorizationError(err):
 				if cfg.OnAuthorizationError != nil {
 					cfg.OnAuthorizationError(err)
 				}
@@ -1602,24 +1617,68 @@ func deliverDNSBatches(ctx context.Context, core *client.CoreClient, batches <-c
 				default:
 				}
 				return
-			}
-			log.Printf("Failed to push %d DNS records to Core (retained for retry in %s): %v", len(queries), backoff, err)
-			timer := time.NewTimer(backoff)
-			select {
-			case <-ctx.Done():
-				if !timer.Stop() {
-					<-timer.C
+			case isRefused && len(part) > 1:
+				half := len(part) / 2
+				parts = append([][]dnscap.DNSQuery{part[:half], part[half:]}, parts...)
+			case isRefused:
+				refused++
+				log.Printf("WARNING: Core refused a DNS record with status %d; dropped it (total %d)", status, refused)
+				// Pace the drops, so that a Core that refuses everything is not flooded.
+				if !waitForDelivery(ctx, dnsRetryBaseDelay(cfg)) {
+					return
 				}
+			default: // the context ended
 				return
-			case <-timer.C:
-			}
-			if backoff < maxBackoff {
-				backoff *= 2
-				if backoff > maxBackoff {
-					backoff = maxBackoff
-				}
 			}
 		}
+	}
+}
+
+func dnsRetryBaseDelay(cfg dnsPushConfig) time.Duration {
+	if cfg.RetryBaseDelay <= 0 {
+		return 500 * time.Millisecond
+	}
+	return cfg.RetryBaseDelay
+}
+
+// waitForDelivery reports whether the delay passed before ctx ended.
+func waitForDelivery(ctx context.Context, delay time.Duration) bool {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
+// pushDNSUntilAnswered retries the same records through transient failures. It returns
+// nil once Core accepted them, or the error if Core refused the credential or the
+// request, or if ctx ended.
+func pushDNSUntilAnswered(ctx context.Context, core *client.CoreClient, queries []dnscap.DNSQuery, cfg dnsPushConfig) error {
+	request := dnscap.DNSPushRequest{SensorID: core.SensorID, Queries: queries}
+	backoff := dnsRetryBaseDelay(cfg)
+	maxBackoff := max(cfg.RetryMaxDelay, backoff)
+	attemptTimeout := cfg.AttemptTimeout
+	if attemptTimeout <= 0 {
+		attemptTimeout = 5 * time.Second
+	}
+	for {
+		attemptCtx, cancel := context.WithTimeout(ctx, attemptTimeout)
+		err := core.PushDNS(attemptCtx, request)
+		cancel()
+		if err == nil || client.IsAuthorizationError(err) {
+			return err
+		}
+		if _, refused := client.RefusedRequestStatus(err); refused {
+			return err
+		}
+		log.Printf("Failed to push %d DNS records to Core (retained for retry in %s): %v", len(queries), backoff, err)
+		if !waitForDelivery(ctx, backoff) {
+			return ctx.Err()
+		}
+		backoff = min(2*backoff, maxBackoff)
 	}
 }
 

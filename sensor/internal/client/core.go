@@ -520,10 +520,33 @@ func IsAuthorizationError(err error) bool {
 		(statusErr.StatusCode == http.StatusUnauthorized || statusErr.StatusCode == http.StatusForbidden)
 }
 
+// RefusedRequestStatus returns the status when Core refused the request itself, as
+// malformed or too large. Sending the same body again cannot succeed.
+func RefusedRequestStatus(err error) (int, bool) {
+	var statusErr *HTTPStatusError
+	if errors.As(err, &statusErr) &&
+		(statusErr.StatusCode == http.StatusBadRequest || statusErr.StatusCode == http.StatusRequestEntityTooLarge) {
+		return statusErr.StatusCode, true
+	}
+	return 0, false
+}
+
+// EncodeJSON encodes a request body. Unlike json.Marshal it leaves <, >, and & alone:
+// the body is never embedded in HTML, and each escape takes six bytes for one.
+func EncodeJSON(payload any) ([]byte, error) {
+	var body bytes.Buffer
+	encoder := json.NewEncoder(&body)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(payload); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(body.Bytes(), []byte("\n")), nil
+}
+
 func (c *CoreClient) newJSONRequest(ctx context.Context, method, path string, payload any, allowBootstrap bool) (*http.Request, error) {
 	var body io.Reader
 	if payload != nil {
-		data, err := json.Marshal(payload)
+		data, err := EncodeJSON(payload)
 		if err != nil {
 			return nil, fmt.Errorf("marshal payload: %w", err)
 		}
