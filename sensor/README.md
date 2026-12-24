@@ -123,6 +123,32 @@ outages. A terminal 401/403 is different: it pauses scanning, stops DNS and pass
 HTTP retries, safely drains capture input, and directs the operator to re-enroll with a
 fresh reset code bound to that sensor identity.
 
+## Passive mDNS discovery
+
+With `--passive-mdns` (on by default, libpcap platforms only) the sensor reads multicast
+DNS announcements on UDP 5353 and reports each announced host as `passive_mdns`: its IPv4
+address, `.local` name, service types, and the model, vendor, name, and identifier
+published in TXT records. Earlier builds had the flag and the parser but never decoded the
+packets, so upgrading makes these names and models appear in the inventory for the first
+time. `--passive-mdns=false` turns it off. Nothing is ever sent on the network.
+
+mDNS is chatty, so what reaches Core is bounded:
+
+- Queries, withdrawn records (TTL 0), reverse mappings, and packets that do not use port
+  5353 on both sides are ignored.
+- One packet yields at most 64 hosts from its first 128 records, each with at most 16
+  services and 32 identity values.
+- Hosts enter the queue shared by all passive sources: 200 waiting observations, then an
+  outbox of 2048 entries that keeps one entry per address. Repeated announcements merge
+  into it, and it is delivered every 15 seconds or as soon as 50 entries wait. That is one
+  entry, typically under 1 KB, per announcing device and delivery, however often it
+  speaks. Anything dropped is counted in `hosts.queue_dropped`.
+
+Limits: hosts that announce only IPv6 addresses are not reported, because a dual-stack
+device would make Core's record alternate between its addresses. An announcement without an
+address record is attributed to the sender, which is the reflector on networks that relay
+mDNS between segments.
+
 ## DNS record coverage
 
 The libpcap capture path names every query type (`TYPE<n>` when it has no mnemonic) and

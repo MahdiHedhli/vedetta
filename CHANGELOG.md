@@ -23,6 +23,9 @@ Public-beta hardening. Highlights in flight:
   retries registration.
 - The UniFi collector's syslog parser again accepts CEF and single-digit-day
   lines; the collector's ingest credential is provisioned from a shared secret.
+- Passive mDNS discovery now decodes captured packets. The feature was enabled by default
+  but had never reported a host; after upgrading, names, services, and models announced
+  over mDNS appear in the device inventory. `--passive-mdns=false` turns it off.
 
 ### Changed
 - The default `docker compose up` stack is Core + collector + frontend + telemetry

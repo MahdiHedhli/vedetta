@@ -2,6 +2,7 @@ package passive
 
 import (
 	"net"
+	"strings"
 	"testing"
 
 	"github.com/google/gopacket"
@@ -104,16 +105,35 @@ func TestPassiveParsersIgnoreAddressesOfTheWrongLength(t *testing.T) {
 	}
 }
 
+// payloadAnnouncesHost decides without the parser under test whether data is a response
+// whose records include a live IPv4 host address. The parser must then report a host.
+func payloadAnnouncesHost(data []byte) bool {
+	if len(data) > 16*1024 {
+		return false
+	}
+	var dns layers.DNS
+	decoded := func() (ok bool) {
+		defer func() { ok = recover() == nil && ok }()
+		return dns.DecodeFromBytes(data, gopacket.NilDecodeFeedback) == nil
+	}()
+	if !decoded || !dns.QR || len(dns.Answers)+len(dns.Additionals) > maxMDNSRecords {
+		return false
+	}
+	for _, record := range append(dns.Answers, dns.Additionals...) {
+		name := strings.ToLower(string(record.Name))
+		if record.Type == layers.DNSTypeA && record.TTL > 0 && len(name) <= maxMDNSNameBytes && len(record.IP) == net.IPv4len &&
+			record.IP[0] >= 1 && record.IP[0] < 224 && record.IP[0] != 127 &&
+			!strings.HasSuffix(name, ".arpa") && !strings.Contains(name, "._sub._") {
+			return true
+		}
+	}
+	return false
+}
+
 // FuzzPassiveParsePacket feeds each input as a whole frame and as the UDP payload of
 // each protocol that passive discovery listens for.
 func FuzzPassiveParsePacket(f *testing.F) {
-	mdns := &layers.DNS{QR: true, AA: true,
-		Answers: []layers.DNSResourceRecord{
-			{Name: []byte("_http._tcp.local"), Type: layers.DNSTypePTR, Class: layers.DNSClassIN, PTR: []byte("Placeholder._http._tcp.local")},
-			{Name: []byte("Placeholder._http._tcp.local"), Type: layers.DNSTypeSRV, Class: layers.DNSClassIN, SRV: layers.DNSSRV{Port: 80, Name: []byte("placeholder.local")}},
-			{Name: []byte("Placeholder._http._tcp.local"), Type: layers.DNSTypeTXT, Class: layers.DNSClassIN, TXTs: [][]byte{[]byte("md=Placeholder Model"), []byte("id=placeholder")}},
-			{Name: []byte("placeholder.local"), Type: layers.DNSTypeA, Class: layers.DNSClassIN, IP: net.IPv4(192, 0, 2, 10).To4()},
-		}}
+	mdns := mdnsPayload(f, mdnsAnnouncement(120))
 	dhcp := &layers.DHCPv4{Operation: layers.DHCPOpRequest, HardwareType: layers.LinkTypeEthernet, HardwareLen: 6,
 		ClientIP: net.IPv4(192, 0, 2, 10).To4(), ClientHWAddr: net.HardwareAddr{0x00, 0x00, 0x5E, 0x00, 0x53, 0x01},
 		Options: layers.DHCPOptions{
@@ -122,11 +142,20 @@ func FuzzPassiveParsePacket(f *testing.F) {
 			layers.NewDHCPOption(layers.DHCPOptClientID, []byte{1, 0, 0}),
 		}}
 	f.Add(fuzzARPFrame(f))
-	f.Add(fuzzSerialize(f, mdns))
-	f.Add(fuzzUDPFrame(f, 5353, fuzzSerialize(f, mdns)))
+	f.Add(mdns)
+	f.Add(mdns[:len(mdns)-3])
+	f.Add(mdnsFrame(f, "192.0.2.10", 5353, 5353, mdns))
+	f.Add(mdnsFrame(f, "2001:db8::10", 5353, 5353, mdns))
 	f.Add(fuzzSerialize(f, dhcp))
 	f.Add([]byte(fuzzSSDPNotify))
 	f.Fuzz(func(t *testing.T, data []byte) {
+		if payloadAnnouncesHost(data) {
+			for _, src := range []string{"192.0.2.10", "2001:db8::10"} {
+				if hosts := parseFrame(mdnsFrame(t, src, 5353, 5353, data)); len(hosts) == 0 {
+					t.Fatalf("announcement from %s yielded no host", src)
+				}
+			}
+		}
 		frames := [][]byte{data}
 		if len(data) <= 16*1024 {
 			for _, port := range []layers.UDPPort{67, 1900, 5353} {

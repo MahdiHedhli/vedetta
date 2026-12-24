@@ -119,17 +119,71 @@ func hostFromDHCPv4(dhcp *layers.DHCPv4, srcIP string) *netscan.DiscoveredHost {
 	return &host
 }
 
-func parseMDNS(packet gopacket.Packet) []netscan.DiscoveredHost {
-	layer := packet.Layer(layers.LayerTypeDNS)
-	if layer == nil {
-		return nil
-	}
+const (
+	mdnsPort         layers.UDPPort = 5353
+	maxMDNSNameBytes                = 255 // longest name that DNS can encode
+)
 
-	dns, ok := layer.(*layers.DNS)
-	if !ok {
+// parseMDNS reports the hosts described by a multicast DNS announcement.
+//
+// Queries are the bulk of mDNS traffic and are ignored: they name what the sender is
+// looking for and repeat answers it has cached from other devices, so neither describes
+// the sender. Only IPv4 addresses are reported. Core's device record follows the latest
+// address it receives, and a dual-stack host announces over both families, so reporting
+// both would make the record alternate between them.
+func parseMDNS(packet gopacket.Packet) []netscan.DiscoveredHost {
+	dns := mdnsMessage(packet)
+	if dns == nil || !dns.QR {
 		return nil
 	}
-	return hostsFromMDNS(dns, sourceIP(packet))
+	dns.Answers = usableMDNSRecords(dns.Answers)
+	dns.Additionals = usableMDNSRecords(dns.Additionals)
+	if len(dns.Answers)+len(dns.Additionals) == 0 {
+		return nil
+	}
+	source := sourceIP(packet)
+	if !isHostIPv4(net.ParseIP(source)) {
+		source = "" // still correlate the records, but never fall back to the sender
+	}
+	return hostsFromMDNS(dns, source)
+}
+
+// mdnsMessage decodes the UDP payload of a multicast DNS packet. gopacket selects its DNS
+// decoder for port 53 only, so a packet on port 5353 never has a DNS layer of its own.
+// Decoding through NewPacket turns a decoder panic into a missing layer.
+//
+// Both ports must be 5353, as RFC 6762 requires of multicast responses. This also keeps
+// out replies from an ordinary resolver that happens to use the port on one side, whose
+// answers are not local hosts.
+func mdnsMessage(packet gopacket.Packet) *layers.DNS {
+	udp, ok := packet.Layer(layers.LayerTypeUDP).(*layers.UDP)
+	if !ok || udp.SrcPort != mdnsPort || udp.DstPort != mdnsPort {
+		return nil
+	}
+	dns, _ := gopacket.NewPacket(udp.Payload, layers.LayerTypeDNS, gopacket.NoCopy).Layer(layers.LayerTypeDNS).(*layers.DNS)
+	return dns
+}
+
+func usableMDNSRecords(records []layers.DNSResourceRecord) []layers.DNSResourceRecord {
+	usable := records[:0]
+	for _, record := range records {
+		owner := bytes.ToLower(record.Name)
+		switch {
+		case record.TTL == 0: // withdrawn by its owner (RFC 6762 section 10.1)
+		case len(record.Name) > maxMDNSNameBytes || len(record.PTR) > maxMDNSNameBytes || len(record.SRV.Name) > maxMDNSNameBytes:
+		case record.Type == layers.DNSTypeAAAA || record.Type == layers.DNSTypeA && !isHostIPv4(record.IP):
+		case bytes.HasSuffix(owner, []byte(".arpa")): // reverse mapping, not a host name
+		case bytes.Contains(owner, []byte("._sub._")): // subtype of a service listed on its own
+		default:
+			usable = append(usable, record)
+		}
+	}
+	return usable
+}
+
+// isHostIPv4 reports whether ip can be the address of one host on a local network.
+func isHostIPv4(ip net.IP) bool {
+	return ip.To4() != nil && (ip.IsGlobalUnicast() || ip.IsLinkLocalUnicast())
 }
 
 // Flood guards: an mDNS packet is untrusted network input. Bound every map and
