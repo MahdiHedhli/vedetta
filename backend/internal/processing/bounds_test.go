@@ -212,6 +212,10 @@ func FuzzBoundEvent(f *testing.F) {
 			t.Fatalf("accepted a time that cannot be served: %v", err)
 		}
 		decoded := decodeObject(event.Metadata)
+		// The processor uses the returned object instead of decoding the text again.
+		if result.metadata != nil && marshalStableObject(result.metadata) != marshalStableObject(decoded) {
+			t.Fatalf("returned metadata %v, stored %s", result.metadata, event.Metadata)
+		}
 		if len(stringValues(decoded["dns_answers"])) > MaxAnswers {
 			t.Fatalf("too many answers accepted: %s", event.Metadata)
 		}

@@ -42,6 +42,8 @@ type BoundResult struct {
 	// received holds the observables of answers that were shortened, taken from
 	// what the source sent.
 	received []models.Observable
+	// metadata is what event.Metadata decodes to, or nil when that is empty.
+	metadata map[string]any
 }
 
 // BoundEvent enforces the per-event limits on untrusted input. It shortens event
@@ -52,6 +54,7 @@ func BoundEvent(event *models.Event) BoundResult {
 	}
 	var truncated []string
 	var received []models.Observable
+	var metadata map[string]any
 	if tags, cut := boundStrings(event.Tags, MaxTags, MaxTagBytes); cut {
 		event.Tags = tags
 		truncated = append(truncated, "tags")
@@ -71,7 +74,7 @@ func BoundEvent(event *models.Event) BoundResult {
 		return BoundResult{RejectReason: RejectMetadataTooLarge}
 	}
 	if strings.TrimSpace(event.Metadata) != "" {
-		metadata := decodeObject(event.Metadata)
+		metadata = decodeObject(event.Metadata)
 		if process, ok := metadata["process"].(string); ok && len(process) > MaxProcessBytes {
 			return BoundResult{RejectReason: RejectFieldTooLong}
 		}
@@ -88,7 +91,7 @@ func BoundEvent(event *models.Event) BoundResult {
 	if len(event.Metadata) > budget {
 		return BoundResult{RejectReason: RejectMetadataTooLarge}
 	}
-	return BoundResult{Truncated: truncated, received: received}
+	return BoundResult{Truncated: truncated, received: received, metadata: metadata}
 }
 
 // CheckEventScalars reports why an event's identifying fields are unusable, or
@@ -120,7 +123,7 @@ func applyIngressBounds(event *models.Event, envelope *IngressEnvelope, result *
 		result.RejectReason = bound.RejectReason
 		return false
 	}
-	envelope.receivedAnswers = bound.received
+	envelope.receivedAnswers, envelope.metadata = bound.received, bound.metadata
 	if len(bound.Truncated) > 0 {
 		result.TruncatedFields = bound.Truncated
 		// The caller owns its map; record the marker in a copy.

@@ -22,6 +22,8 @@ type IngressEnvelope struct {
 
 	// receivedAnswers is set by the processor when it shortens an event's answers.
 	receivedAnswers []models.Observable
+	// metadata is the event's decoded metadata, set when its limits are checked.
+	metadata map[string]any
 }
 
 type ProcessRecordResult struct {

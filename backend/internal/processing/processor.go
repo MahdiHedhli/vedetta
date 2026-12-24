@@ -181,7 +181,7 @@ func (processor *Processor) processRecord(ctx context.Context, envelope IngressE
 	envelope.Event = event
 
 	// Preserve adapter and original event metadata before legacy enrichment.
-	originalMeta := decodeObject(event.Metadata)
+	originalMeta := envelope.metadata
 	combinedMeta := cloneObject(originalMeta)
 	for key, value := range envelope.SourceMeta {
 		if _, exists := combinedMeta[key]; !exists {
