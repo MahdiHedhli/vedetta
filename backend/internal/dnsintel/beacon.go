@@ -39,7 +39,7 @@ type BeaconDetector struct {
 
 type beaconKey struct {
 	SourceHash string
-	Domain     string
+	Domain     string // as stateKey returns it
 }
 
 type beaconEntry struct {
@@ -111,7 +111,7 @@ func (bd *BeaconDetector) RecordAndScore(sourceHash, domain string, ts time.Time
 	bd.mu.Lock()
 	defer bd.mu.Unlock()
 
-	key := beaconKey{SourceHash: sourceHash, Domain: domain}
+	key := beaconKey{SourceHash: sourceHash, Domain: stateKey(domain)}
 	bd.bound.use(key)
 	entry, exists := bd.entries[key]
 	if !exists {

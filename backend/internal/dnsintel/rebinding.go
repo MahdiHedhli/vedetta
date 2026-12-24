@@ -15,7 +15,7 @@ import (
 // a detection can be reported again.
 type RebindingDetector struct {
 	mu      sync.RWMutex
-	history map[string]*domainHistory // domain -> resolution history
+	history map[string]*domainHistory // stateKey(domain) -> resolution history
 	bound   *stateBound[string, *domainHistory]
 	maxAge  time.Duration // how long to track history (default 24h)
 
@@ -77,11 +77,12 @@ func (r *RebindingDetector) Check(domain, resolvedIP string) *RebindingResult {
 
 	// Get or create history for this domain. evictStale covers domains in
 	// last-seen order; the age check here covers one that is out of order.
-	r.bound.use(domain)
-	history, exists := r.history[domain]
+	key := stateKey(domain)
+	r.bound.use(key)
+	history, exists := r.history[key]
 	if !exists || history.lastSeen.Before(now.Add(-r.maxAge)) {
 		history = &domainHistory{}
-		r.history[domain] = history
+		r.history[key] = history
 	}
 	history.lastSeen = now
 

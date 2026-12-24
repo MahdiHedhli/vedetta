@@ -1,8 +1,6 @@
 package dnsintel
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"log"
 	"math"
@@ -70,18 +68,8 @@ func (f *FirewallFirstSeen) Observe(srcIP, dstIP, rule string, now time.Time) bo
 	return !ok || now.Sub(last) > f.ttl
 }
 
-// maxFirewallKeyBytes bounds what one tuple can hold in memory. Ordinary keys
-// (two addresses and a rule name) are far shorter; longer ones are kept as a
-// digest, which still tells them apart.
-const maxFirewallKeyBytes = 256
-
 func firewallSeenKey(srcIP, dstIP, rule string) string {
-	key := srcIP + "|" + dstIP + "|" + rule
-	if len(key) <= maxFirewallKeyBytes {
-		return key
-	}
-	digest := sha256.Sum256([]byte(key))
-	return "sha256:" + hex.EncodeToString(digest[:])
+	return stateKey(srcIP + "|" + dstIP + "|" + rule)
 }
 
 // EvictStale removes tuples older than ttl.

@@ -241,7 +241,7 @@ func (processor *Processor) processRecord(ctx context.Context, envelope IngressE
 	if processor.enricher != nil {
 		enrichEvent = processor.enricher.Enrich
 		if transactional, ok := processor.enricher.(TransactionalEventEnricher); ok {
-			enrichEvent, commitState, rollbackState = transactional.BeginEventState(event)
+			enrichEvent, commitState, rollbackState = transactional.BeginEventState(dnsintel.StateEvent(event))
 		}
 	}
 	stateFinalized := false

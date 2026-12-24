@@ -1,5 +1,12 @@
 package dnsintel
 
+import (
+	"crypto/sha256"
+	"encoding/hex"
+
+	"github.com/vedetta-network/vedetta/backend/internal/models"
+)
+
 // Default entry caps for in-memory detector state. With every table full and
 // every beacon window full, the three together hold about 70 MiB of heap, which
 // keeps Core inside the constitution's 200 MB target on a Raspberry Pi 4. The
@@ -10,6 +17,27 @@ const (
 	defaultMaxRebindingDomains = 25_000
 	defaultMaxFirewallKeys     = 25_000
 )
+
+// maxStateKeyBytes bounds what one key can hold in memory. Ordinary names and
+// firewall tuples are far shorter; longer keys are kept as a digest, which still
+// tells them apart.
+const maxStateKeyBytes = 256
+
+func stateKey(key string) string {
+	if len(key) <= maxStateKeyBytes {
+		return key
+	}
+	digest := sha256.Sum256([]byte(key))
+	return "sha256:" + hex.EncodeToString(digest[:])
+}
+
+// StateEvent returns event with the domain replaced by the key that the detectors
+// keep it under. BeginEventState takes it to know which entries to save, so that a
+// rollback also finds the entry of a very long name. Do not enrich or store it.
+func StateEvent(event models.Event) models.Event {
+	event.Domain = stateKey(event.Domain)
+	return event
+}
 
 // stateBound keeps a detector's state map at or below a fixed number of entries
 // by evicting the least recently used key. Every operation is O(1).

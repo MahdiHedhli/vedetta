@@ -153,7 +153,7 @@ func TestFirewallKeyLengthIsBounded(t *testing.T) {
 	long := strings.Repeat("r", 64<<10)
 	a := firewallSeenKey("192.0.2.10", "203.0.113.10", long+"a")
 	b := firewallSeenKey("192.0.2.10", "203.0.113.10", long+"b")
-	if len(a) > maxFirewallKeyBytes || a == b {
+	if len(a) > maxStateKeyBytes || a == b {
 		t.Fatalf("len=%d distinct=%t, want a short key that keeps rules apart", len(a), a != b)
 	}
 }
@@ -359,9 +359,30 @@ func BenchmarkFirewallObserveNewKey(b *testing.B) {
 
 // BenchmarkDetectorStateMemory reports the heap held by each table at its cap,
 // with 40-byte domain names: pairs seen once, pairs with a full window, and the
-// other two tables. Run it with -benchtime 1x.
+// other two tables. The longest_key cases use the longest names that are kept as they
+// are. Run it with -benchtime 1x.
 func BenchmarkDetectorStateMemory(b *testing.B) {
 	name := func(i int) string { return fmt.Sprintf("%032d.example", i) }
+	longest := func(i int) string { return fmt.Sprintf("%0248d.example", i) }
+	if len(longest(0)) != maxStateKeyBytes {
+		b.Fatal("the longest_key cases do not use the longest key")
+	}
+	fillBeacon := func(name func(int) string) any {
+		bd := NewBeaconDetector()
+		for pass := 0; pass < bd.WindowSize; pass++ {
+			for i := 0; i < bd.bound.limit; i++ {
+				bd.RecordAndScore(strings.Clone("0123456789abcdef"), name(i), boundsBase)
+			}
+		}
+		return bd
+	}
+	fillRebinding := func(name func(int) string) any {
+		r := NewRebindingDetector(24 * time.Hour)
+		for i := 0; i < r.bound.limit; i++ {
+			r.Check(name(i), strings.Clone("203.0.113.10"))
+		}
+		return r
+	}
 	cases := []struct {
 		name string
 		fill func() any
@@ -373,22 +394,10 @@ func BenchmarkDetectorStateMemory(b *testing.B) {
 			}
 			return bd
 		}},
-		{"beacon_full_window", func() any {
-			bd := NewBeaconDetector()
-			for pass := 0; pass < bd.WindowSize; pass++ {
-				for i := 0; i < bd.bound.limit; i++ {
-					bd.RecordAndScore(strings.Clone("0123456789abcdef"), name(i), boundsBase)
-				}
-			}
-			return bd
-		}},
-		{"rebinding", func() any {
-			r := NewRebindingDetector(24 * time.Hour)
-			for i := 0; i < r.bound.limit; i++ {
-				r.Check(name(i), strings.Clone("203.0.113.10"))
-			}
-			return r
-		}},
+		{"beacon_full_window", func() any { return fillBeacon(name) }},
+		{"beacon_full_window_longest_key", func() any { return fillBeacon(longest) }},
+		{"rebinding", func() any { return fillRebinding(name) }},
+		{"rebinding_longest_key", func() any { return fillRebinding(longest) }},
 		{"firewall", func() any {
 			f := NewFirewallFirstSeen(24 * time.Hour)
 			for i := 0; i < f.bound.limit; i++ {
@@ -413,5 +422,56 @@ func BenchmarkDetectorStateMemory(b *testing.B) {
 				runtime.KeepAlive(table)
 			}
 		})
+	}
+}
+
+// A name can arrive as up to 1,024 bytes of text. Its entry must not hold that much,
+// and the detectors must still tell such names apart and report them as before.
+func TestLongNamesAreKeptAsDigests(t *testing.T) {
+	long := strings.Repeat("\uFFFD", 330)
+	first, second := long+"a.example", long+"b.example"
+
+	bd := NewBeaconDetector()
+	var result BeaconResult
+	for i := 0; i < 12; i++ {
+		result = bd.RecordAndScore("source", first, boundsBase.Add(time.Duration(i)*time.Minute))
+	}
+	if !result.IsBeaconing || result.SampleCount != 12 {
+		t.Errorf("long name not scored as a beacon: %+v", result)
+	}
+	if got := bd.RecordAndScore("source", second, boundsBase).SampleCount; got != 1 {
+		t.Errorf("another long name has %d samples, want its own entry", got)
+	}
+	for key := range bd.entries {
+		if len(key.Domain) > maxStateKeyBytes {
+			t.Errorf("beacon key holds %d bytes", len(key.Domain))
+		}
+	}
+
+	r := NewRebindingDetector(24 * time.Hour)
+	r.Check(first, "203.0.113.10")
+	if got := r.Check(second, "192.168.1.20"); got != nil {
+		t.Errorf("another long name shares the history: %+v", got)
+	}
+	got := r.Check(first, "192.168.1.20")
+	if got == nil || !got.IsRebinding || got.Domain != first || got.PublicIP != "203.0.113.10" {
+		t.Errorf("long name not reported under its own text: %+v", got)
+	}
+	for key := range r.history {
+		if len(key) > maxStateKeyBytes {
+			t.Errorf("rebinding key holds %d bytes", len(key))
+		}
+	}
+}
+
+func TestStateKeyKeepsNamesUpToTheLimit(t *testing.T) {
+	for _, size := range []int{0, 1, 253, maxStateKeyBytes} {
+		if name := strings.Repeat("a", size); stateKey(name) != name {
+			t.Errorf("a name of %d bytes was replaced", size)
+		}
+	}
+	long := stateKey(strings.Repeat("a", maxStateKeyBytes+1))
+	if !strings.HasPrefix(long, "sha256:") || stateKey(long) != long {
+		t.Errorf("key = %q, want a digest that stays as it is", long)
 	}
 }

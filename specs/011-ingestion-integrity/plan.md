@@ -66,22 +66,26 @@ key to a full table evicts the least recently seen entry in constant time. Order
 follows arrival, not event timestamps. Expiry of rebinding history also follows that
 order, so a check no longer has to look at every domain.
 
-| Table | Cap | Heap when full | Per entry |
-| --- | --- | --- | --- |
-| Beacon pairs | 50,000 | 16 MiB seen once, 57 MiB with full windows | at most 32 timestamps |
-| Rebinding domains | 25,000 | 6 MiB | one public and one private address |
-| Firewall tuples | 25,000 | 5 MiB | one timestamp, key at most 256 bytes |
+| Table | Cap | Heap when full | With the longest keys | Per entry |
+| --- | --- | --- | --- | --- |
+| Beacon pairs | 50,000 | 16 MiB seen once, 57 MiB with full windows | 67 MiB with full windows | at most 32 timestamps |
+| Rebinding domains | 25,000 | 6 MiB | 11 MiB | one public and one private address |
+| Firewall tuples | 25,000 | 5 MiB | | one timestamp |
 
 Measured on linux/amd64 with 40-byte domain names (`BenchmarkDetectorStateMemory`).
-A 253-byte name adds about 200 bytes to its entry, and one that arrives as 1,012 bytes
-of text adds about 1 KB. If every tracked name were that long, the beacon and rebinding
-tables would hold about 70 MiB more, and Core would pass the 200 MB target. That takes
-50,000 different names made up almost entirely of bytes that are not UTF-8.
+A key holds at most 256 bytes. A longer name or tuple, which can be 1,012 bytes of text
+for a legal name, is kept as a SHA-256 digest, so different names keep separate entries.
+Findings still show the full name. The most expensive names are therefore the ones of
+exactly 256 bytes: if every tracked name were that long, the beacon and rebinding tables
+would hold 15 MiB more. Before, they could hold about 70 MiB more, and Core could pass
+the 200 MB target.
 
 Caps of 100,000, 50,000 and 50,000 were measured first. A process holding those tables
 full used 293 MB, over the constitution's 200 MB target. With the caps above it used
-160 MB. Core with an empty database and no threat feeds loaded used 20 MB on the same
-machine. The full-window case needs every one of 50,000 pairs to be queried 32 times
+160 MB. Measured again after keys were bounded, a process holding only the three full
+tables used 122 to 134 MB with 40-byte names, 155 MB with 256-byte keys, and 153 MB with
+1,008-byte names. Core with an empty database and no threat feeds loaded used 20 MB on
+the same machine. The full-window case needs every one of 50,000 pairs to be queried 32 times
 within two hours, so ordinary use stays well below it.
 
 Cost of one call with a key not seen before, on a shared 4-core amd64 machine:

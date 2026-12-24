@@ -50,11 +50,13 @@ when its verification has been run on the branch that holds the work.
       Verify: `TestBeaconStateIsCapped`, `TestRebindingStateIsCapped`,
       `TestFirewallStateIsCapped`
 - [x] T2.2 — Bound what each entry holds.
-      Verify: `TestBeaconWindowDoesNotGrow`, `TestFirewallKeyLengthIsBounded`
+      Verify: `TestBeaconWindowDoesNotGrow`, `TestFirewallKeyLengthIsBounded`,
+      `TestLongNamesAreKeptAsDigests`
 - [x] T2.3 — Keep rollback correct when a table is full.
       Verify: `TestRolledBackEventDoesNotEvict`,
       `TestRolledBackExistingEntryIsRestoredAndEvictable`,
-      `TestStateBoundStaysConsistent`
+      `TestStateBoundStaysConsistent`,
+      `TestFailedPersistenceRestoresStateOfLongNames`
 - [x] T2.4 — Give the rebinding detector a replaceable clock.
       Verify: `TestRebindingExpiryRemovesOldDomains`
 - [x] T2.5 — Add positive, negative, near-match and benign cases for the rebinding and
