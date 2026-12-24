@@ -217,6 +217,36 @@ func matchesGlob(value, pattern string) bool {
 	return strings.Trim(pattern[p:], "*") == ""
 }
 
+// sharedHostingRulesMigration is applied by applyInlineFallback when the binary
+// runs without the migration files.
+const sharedHostingRulesMigration = "032_shared_hosting_rules.sql"
+
+// disableSharedHostingRules must stay in lockstep with migration 032.
+const disableSharedHostingRules = `UPDATE whitelist_rules
+SET enabled = FALSE
+WHERE is_default = TRUE
+  AND COALESCE(source_ip_pattern, '') = ''
+  AND (name, domain_pattern, COALESCE(tag_match, ''), category) IN (VALUES
+      ('Amazon AWS',  '*.amazonaws.com',  'beaconing', 'cloud'),
+      ('Akamai CDN',  '*.akamaiedge.net', '',          'cloud'),
+      ('Google APIs', '*.googleapis.com', 'beaconing', 'cloud'))`
+
+// applySharedHostingRulesMigration does what migration 032 does, once, for a
+// database that is opened without the migration files.
+func (db *DB) applySharedHostingRulesMigration() error {
+	var applied int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM schema_migrations WHERE id = ?`, sharedHostingRulesMigration).Scan(&applied); err != nil {
+		return fmt.Errorf("check migration 032: %w", err)
+	}
+	if applied > 0 {
+		return nil
+	}
+	if _, err := db.Exec(disableSharedHostingRules); err != nil {
+		return fmt.Errorf("disable shared hosting rules: %w", err)
+	}
+	return nil
+}
+
 // SeedDefaultWhitelistRules adds the built-in DNS rules once.
 func (db *DB) SeedDefaultWhitelistRules() error {
 	// Check if the DNS-side default rules already exist. We deliberately scope the
@@ -233,6 +263,9 @@ func (db *DB) SeedDefaultWhitelistRules() error {
 		return nil
 	}
 
+	// Only names whose owner is known belong here. Where a provider hands out names
+	// to its customers, the suffix does not say who is behind one, and a match would
+	// skip the behavioral checks. Migration 032 lists the rules left out for that.
 	defaultRules := []models.WhitelistRule{
 		{
 			RuleID:        uuid.New().String(),
@@ -310,15 +343,6 @@ func (db *DB) SeedDefaultWhitelistRules() error {
 		},
 		{
 			RuleID:        uuid.New().String(),
-			Name:          "Google APIs",
-			DomainPattern: "*.googleapis.com",
-			TagMatch:      "beaconing",
-			Category:      "cloud",
-			IsDefault:     true,
-			Enabled:       true,
-		},
-		{
-			RuleID:        uuid.New().String(),
 			Name:          "Googlecast",
 			DomainPattern: "*.googlecast.com",
 			Category:      "iot",
@@ -360,29 +384,12 @@ func (db *DB) SeedDefaultWhitelistRules() error {
 			Enabled:       true,
 		},
 		{
-			RuleID:        uuid.New().String(),
-			Name:          "Amazon AWS",
-			DomainPattern: "*.amazonaws.com",
-			TagMatch:      "beaconing",
-			Category:      "cloud",
-			IsDefault:     true,
-			Enabled:       true,
-		},
-		{
 			RuleID:          uuid.New().String(),
 			Name:            "Cloudflare DNS",
 			SourceIPPattern: "1.1.1.1",
 			Category:        "cloud",
 			IsDefault:       true,
 			Enabled:         true,
-		},
-		{
-			RuleID:        uuid.New().String(),
-			Name:          "Akamai CDN",
-			DomainPattern: "*.akamaiedge.net",
-			Category:      "cloud",
-			IsDefault:     true,
-			Enabled:       true,
 		},
 		{
 			RuleID:        uuid.New().String(),

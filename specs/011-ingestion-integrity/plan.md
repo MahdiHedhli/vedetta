@@ -40,6 +40,9 @@ Migration `031_collection_counters.sql` adds one table, `collection_source_count
 keyed by the source IDs that collection health already uses. Columns are in
 [`contracts/accounting.md`](contracts/accounting.md). No existing table changes.
 
+Migration `032_shared_hosting_rules.sql` switches off three built-in whitelist rules, as
+described under [SNR Tuning Plan](#snr-tuning-plan).
+
 ## API & Wire Contracts
 
 - [`contracts/accounting.md`](contracts/accounting.md): dispositions, reject reasons,
@@ -157,9 +160,23 @@ Answer records are stored in event metadata. Existing detectors keep using the
 
 ## SNR Tuning Plan
 
-No new source and no scoring change, so there is nothing to tune. The spec lists what
-becomes quieter or louder because existing checks now see the right input. WP5 fixtures include
-benign, allowlist and suppression cases to show that existing behaviour holds.
+No new source and no scoring change. The spec lists what becomes quieter or louder
+because existing checks now see the right input. WP5 fixtures include benign, allowlist
+and suppression cases to show that existing behaviour holds.
+
+Built-in whitelist rules had no effect before wildcards matched, so each one was
+reviewed. A rule stays if one owner stands behind every name it covers.
+
+| Built-in rule | Decision |
+| --- | --- |
+| `*.amazonaws.com`, `*.akamaiedge.net`, `*.googleapis.com` | Removed, and switched off on upgrade. The provider gives names under them to its customers, so shared hosting suffixes don't identify an owner |
+| `*.apple.com`, `*.icloud.com`, `*.cdn-apple.com`, `*.push.apple.com`, `*.google.com`, `*.googlecast.com`, `*.microsoft.com`, `*.windowsupdate.com`, `*.ubuntu.com`, `*.netflix.com`, `*.spotify.com` | Kept. The owner uses other domains for customer names, such as `googleusercontent.com` or `azurewebsites.net` |
+| `*.ntp.org` | Kept. The project assigns the names. Pool addresses belong to volunteers |
+| `*.local`, `_tcp.local`, `_udp.local`, `*.mcast.net` | Kept. Not public names, or a registry's own |
+| `1.1.1.1` | Kept. An address, not affected by wildcards |
+
+The migration changes a row only if name, pattern, tag and category are still the ones
+Vedetta created. Rules that an operator added or edited are left alone.
 
 ## Failure Modes & Limits
 
@@ -180,7 +197,7 @@ The table in the spec holds for this approach. Points to watch:
 
 - **Hardware floor.** The memory figures come from an amd64 machine. They support the
   choice of caps but do not prove the Raspberry Pi 4 target.
-- **Migrations.** Only 031 is added. Earlier files are not edited.
+- **Migrations.** Only 031 and 032 are added. Earlier files are not edited.
 - **Compatibility.** The meaning of existing response keys does not change, even where
   the new counters are more precise.
 - **Native sensor split, Pi-hole optional, passive-first, privacy.** No new tension.
@@ -190,8 +207,8 @@ The table in the spec holds for this approach. Points to watch:
 - **Unit.** Limits at, below and above each boundary. Detector cases for positive,
   negative, near-match and benign input. State caps, eviction order and rollback.
 - **Fuzz.** DNS and passive discovery parsers, with seeds in Go source.
-- **Store.** Migration 031 on a fresh install and on an upgrade, and counters across a
-  restart.
+- **Store.** Migrations 031 and 032 on a fresh install and on an upgrade, and counters
+  across a restart.
 - **End to end.** WP5 fixtures through the real API and processor.
 - **Race.** Detector and processor packages under `-race`.
 - **Benchmarks.** Per-call cost and memory, with the machine recorded.
@@ -199,5 +216,6 @@ The table in the spec holds for this approach. Points to watch:
 
 ## Rollback
 
-Migration 031 only adds a table, which an older Core does not read. Sensors that send
+Migration 031 only adds a table, which an older Core does not read. Migration 032 only
+switches off rules that had no effect in an older Core. Sensors that send
 the new fields keep working with an older Core.

@@ -281,9 +281,10 @@ migrations run there.
 > checkout, or continue past a failed restore — the script says exactly why).
 
 If an update misbehaves, stop the upgraded Core before restoring. For any release
-that ran a database migration, including migrations 025–031 (asset findings,
-retained sensor identities, temporal ARP evidence, and collection counters), restore the pre-update
-database together with the previous image.
+that ran a database migration, including migrations 025–032 (asset findings,
+retained sensor identities, temporal ARP evidence, collection counters, and
+built-in whitelist rules), restore the pre-update database together with the
+previous image.
 Do not run the older image against the expanded database: older device-merge,
 suppression, and retention code does not understand the new finding/evidence/audit
 relationships.
@@ -317,9 +318,13 @@ unset VED_TOKEN VED_BACKEND_PORT
 Because the pre-update backup predates the new migration, restoring it returns
 both the code **and** the database to a known-good, mutually-compatible state.
 
-> Migrations 025–031 are forward-only. Rollback across any of them requires the
+> Migrations 025–032 are forward-only. Rollback across any of them requires the
 > backup taken **before** updating; deleting its tables or reusing the migrated
 > database with an older binary is not a supported rollback path.
+>
+> Migration 032 switches off three built-in whitelist rules (`*.amazonaws.com`,
+> `*.akamaiedge.net`, `*.googleapis.com`) where they are still unmodified. To use one
+> anyway, switch it on again under Whitelist Rules; later updates leave it on.
 
 The Threat Network corpus migration is likewise forward-only operationally.
 Its state pointer is monotonic and must never be edited backward to "restore" a

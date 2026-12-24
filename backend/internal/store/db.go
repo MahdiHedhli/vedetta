@@ -469,6 +469,9 @@ func (db *DB) applyInlineFallback() error {
 	if err := db.ensureCollectionCounterSchema(); err != nil {
 		return err
 	}
+	if err := db.applySharedHostingRulesMigration(); err != nil {
+		return err
+	}
 	// Record the schema head so a successful inline build reports the same migration
 	// head as the file-migration path. The readiness probe (GET /readyz) requires
 	// schema_migrations' MAX(id) to equal ExpectedSchemaMigration; without this an

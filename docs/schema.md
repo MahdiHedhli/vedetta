@@ -203,6 +203,10 @@ requires an admin-minted reset code bound to that exact ID.
 Migration 031 adds `collection_source_counters`; see
 [Collection Accounting](#collection-accounting).
 
+Migration 032 changes no table. It switches off the built-in rows of `whitelist_rules`
+for `*.amazonaws.com`, `*.akamaiedge.net` and `*.googleapis.com` where they are still
+unmodified, because shared hosting suffixes don't identify an owner.
+
 ## Collection Accounting
 
 `collection_source_health` describes a source's latest attempt.

@@ -95,8 +95,8 @@ func TestMigration028PopulatedUpgradePreservesParentsActionsAndFKs(t *testing.T)
 	if err := db.QueryRow(`SELECT MAX(id) FROM schema_migrations`).Scan(&head); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(head, "031") {
-		t.Fatalf("migration head = %q, want 031_*", head)
+	if !strings.HasPrefix(head, "032") {
+		t.Fatalf("migration head = %q, want 032_*", head)
 	}
 
 	for table, want := range map[string]int{

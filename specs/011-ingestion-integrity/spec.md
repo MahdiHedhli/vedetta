@@ -128,7 +128,7 @@ it cannot read.
 | Privacy / opt-in telemetry | Yes | Counters and answer records stay local. Telemetry payloads do not change |
 | Environment data handling | Yes | Fixtures are synthetic: RFC 5737 and RFC 3849 addresses, `.example` names |
 | Wire compatibility | Yes | All new fields are optional and existing ones keep their meaning |
-| New migration only | Yes | One new table in migration 031 |
+| New migration only | Yes | One new table in migration 031. Migration 032 switches off three built-in rules |
 
 ## Signal-to-Noise Impact
 
@@ -136,7 +136,8 @@ No new detector is introduced. These effects are worth knowing:
 
 - Wildcard whitelist rules never matched and now do. Names below a rule's domain skip
   the DGA, tunnel, beacon, rebinding and resolver-bypass checks. Threat intelligence
-  still applies. This includes the built-in rules.
+  still applies. This includes the built-in rules, except the three for shared hosting
+  suffixes, which migration 032 switches off so that nothing changes for those names.
 - Responses that start with an alias are now checked for rebinding and resolver bypass
   by their first address. Before, they were checked by the alias.
 - Threat intelligence is matched against all received answers and against address

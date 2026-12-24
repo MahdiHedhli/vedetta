@@ -35,6 +35,11 @@ when its verification has been run on the branch that holds the work.
 - [x] T1.8 — Make wildcard whitelist rules match, without a regular expression per event.
       Files: `backend/internal/store/whitelist.go`
       Verify: `TestDomainPatternMatching`, `TestWildcardWhitelistRulesMatchSubdomains`
+- [x] T1.9 — Drop the built-in rules for shared hosting suffixes, and switch them off on
+      upgrade where they are unmodified.
+      Files: `siem/migrations/032_shared_hosting_rules.sql`, `backend/internal/store/`
+      Verify: `TestSeededRulesLeaveOutSharedHosting`,
+      `TestUpgradeDisablesOnlyUnmodifiedSharedHostingDefaults`
 
 ## WP2: Detector state bounds (FR-7 to FR-9, NFR-1, NFR-2)
 
@@ -111,7 +116,7 @@ when its verification has been run on the branch that holds the work.
 
 - Passive only. No task adds a scan or an outbound connection.
 - Pi-hole and AdGuard stay optional. WP1, WP2, WP3 and WP5 pass without them.
-- One new migration. No committed migration is edited.
+- Two new migrations. No committed migration is edited.
 - Fixtures are synthetic and pass the repository sanitation check.
 - No task may change a score because of ECH, HTTP/3 or an alternate endpoint.
 
