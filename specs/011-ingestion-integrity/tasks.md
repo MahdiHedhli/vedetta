@@ -107,7 +107,8 @@ when its verification has been run on the branch that holds the work.
       Verify: `TestLoadFailsClosed` for the fixtures, the gate test for a finished run
 - [x] T5.3 — Cover every case class for every detector.
       Verify: `TestEveryDetectorHasASuite` reads the detector names from the code
-      Note: allowlist cases use rules for exact names. Wildcard rules are not covered
+      Note: allowlist cases use rules for exact names, and `dns_rebinding.allowlist_wildcard`
+      a wildcard rule
 - [x] T5.4 — Replay the collector corpus as an external input.
       Files: `collector/test/run_tests.lua`
       Verify: the manifest pins the corpus. The Lua tests refuse empty files and pass on

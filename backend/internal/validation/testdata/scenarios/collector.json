@@ -94,16 +94,29 @@
       "id": "collector.oversize",
       "class": "near_match",
       "origin": "collector",
-      "note": "A record at the limit is stored, and its name is long enough for a tunnel. One byte more is refused. A batch with nothing else in it is acknowledged, so that the collector does not send it again.",
+      "note": "A record at the limit is stored, and its name is long enough for a tunnel. One byte more is refused. A legal name of 253 bytes can be longer than that as text, and is stored and scored too. A batch with nothing else in it is acknowledged, so that the collector does not send it again.",
       "events": [
-        {"batch": "a", "record": {"domain": "{{name-253}}"}, "want": ["inserted"]},
-        {"batch": "a", "record": {"domain": "{{name-254}}"}, "want": ["rejected:domain_too_long"]},
+        {"batch": "a", "record": {"domain": "{{name-1024}}"}, "want": ["inserted"]},
+        {"batch": "a", "record": {"domain": "{{name-1025}}"}, "want": ["rejected:domain_too_long"]},
+        {"batch": "a", "record": {"domain": "{{highbyte-253}}"}, "want": ["inserted"], "stored": {"domain": "{{highbyte-253}}"}},
         {"batch": "a", "record": {"domain": "type.example", "query_type": "{{text-65}}"}, "want": ["rejected:field_too_long"]},
         {"batch": "a", "record": {"domain": "extra.example", "note": "{{text-70000}}"}, "want": ["rejected:metadata_too_large"]},
         {"batch": "a", "record": {"domain": "log.example", "raw_log": "{{text-9000}}"}, "want": ["inserted"], "stored": {"_vedetta.source.truncated_fields": ["raw_log"]}},
-        {"record": {"domain": "{{name-254}}"}, "want": ["rejected:domain_too_long"]}
+        {"record": {"domain": "{{name-1025}}"}, "want": ["rejected:domain_too_long"]}
       ],
-      "expect": {"inserted": 2, "duplicate": 0, "rejected": 4, "evidence": [{"detector": "dns_tunnel", "count": 1}], "findings": [{"detector": "dns_tunnel", "count": 1}]}
+      "expect": {"inserted": 3, "duplicate": 0, "rejected": 4, "evidence": [{"detector": "dns_tunnel", "count": 2}], "findings": [{"detector": "dns_tunnel", "count": 2, "occurrences": 2}]}
+    },
+    {
+      "id": "collector.shortened_metadata",
+      "class": "near_match",
+      "origin": "collector",
+      "note": "Every field is within its own limit, but together they are over the limit for metadata. Core shortens the answers and the log text and stores the record. A listed address among the answers it left out is still found. Without anything to shorten, the record is refused.",
+      "setup": {"indicators": [{"value": "198.51.100.66", "type": "ipv4", "source": "urlhaus", "tags": ["c2"]}]},
+      "events": [
+        {"batch": "a", "record": {"domain": "shortened.example", "dns_answers": ["198.51.100.10", "198.51.100.66"], "raw_log": "{{text-8000}}", "note": "{{text-60000}}"}, "want": ["inserted"], "stored": {"dns_answers": null, "dns_answers_truncated": true, "_vedetta.source.truncated_fields": ["dns_answers", "raw_log"]}},
+        {"batch": "a", "record": {"domain": "refused.example", "dns_answers": ["198.51.100.66"], "raw_log": "{{text-8000}}", "note": "{{text-66000}}"}, "want": ["rejected:metadata_too_large"]}
+      ],
+      "expect": {"inserted": 1, "duplicate": 0, "rejected": 1, "evidence": [{"detector": "threat_intelligence", "count": 1}], "findings": [{"detector": "threat_intelligence", "count": 1}]}
     },
     {
       "id": "collector.corpus.cef",

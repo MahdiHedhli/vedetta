@@ -86,7 +86,7 @@ programs. CI never runs it.
 | `origin` | `sensor_dns`, `collector`, `adguard` or `unifi_rest`. Decides the route into Core |
 | `note` | What the case shows, for the reader |
 | `driver` | What happens around the deliveries, for example `restart`, `storage_failure`, `concurrent`, `deadline`, `core_unavailable` or `foreign_token`. Without one, events are only delivered in order |
-| `setup` | Applied through the API first: `indicators`, `allowlist`, `suppress` and `devices` |
+| `setup` | Applied through the API first: `indicators`, `allowlist`, `suppress` and `devices`. A wildcard rule in `allowlist` uses `pattern` instead of `domain` |
 | `events`, `expect` | See below |
 
 | Class | Purpose |
@@ -122,6 +122,10 @@ out when they are 0. `evidence` lists what the detectors recorded on events and 
 left out when empty. `findings` is always present and can also state `suppressed` and
 `occurrences`. Anything beyond what a case states fails it.
 
+`health` maps source IDs to the state that detection health must show after the last
+delivery, for example `{"sensor:sensor-placeholder-1": "error"}`. States that a case
+does not name are not checked.
+
 ### Placeholders
 
 Some values may not appear in fixtures. The runner replaces these in Go:
@@ -131,6 +135,7 @@ Some values may not appear in fixtures. The runner replaces these in Go:
 | `@private-N`, `@resolver-N` | A private address, or that of a public resolver |
 | `{{vendor-N}}`, `{{doh-N}}`, `{{lookalike-N}}` | A name that Core knows as ordinary, the name of a public DNS-over-HTTPS service, or a name that only resembles one. `{{vendor-1:host}}` is a host below it |
 | `{{name-N}}`, `{{text-N}}` | A domain name or a text of N bytes |
+| `{{highbyte-N}}` | A name of N bytes on the wire whose labels are not UTF-8. As text it is about three times as long |
 
 ## Report
 

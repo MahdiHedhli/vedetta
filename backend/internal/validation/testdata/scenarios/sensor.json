@@ -81,15 +81,43 @@
       "id": "sensor.oversize",
       "class": "near_match",
       "origin": "sensor_dns",
+      "note": "A legal name of 253 bytes that is not UTF-8 is longer as text. It is stored and scored.",
       "events": [
-        {"batch": "a", "record": {"domain": "{{name-253}}"}, "want": ["inserted"]},
-        {"batch": "a", "record": {"domain": "{{name-254}}"}, "want": ["rejected:domain_too_long"]},
+        {"batch": "a", "record": {"domain": "{{name-1024}}"}, "want": ["inserted"]},
+        {"batch": "a", "record": {"domain": "{{name-1025}}"}, "want": ["rejected:domain_too_long"]},
+        {"batch": "a", "record": {"domain": "{{highbyte-253}}"}, "want": ["inserted"], "stored": {"domain": "{{highbyte-253}}"}},
         {"batch": "a", "record": {"domain": "process.example", "process": "{{text-257}}"}, "want": ["rejected:field_too_long"]},
         {"batch": "a", "record": {"domain": "observation.example", "observation_id": "{{text-65}}"}, "want": ["rejected:field_too_long"]},
         {"batch": "a", "record": {"domain": "answers.example", "answers": ["answer-0.example", "answer-1.example", "answer-2.example", "answer-3.example", "answer-4.example", "answer-5.example", "answer-6.example", "answer-7.example", "answer-8.example", "answer-9.example", "answer-10.example", "answer-11.example", "answer-12.example", "answer-13.example", "answer-14.example", "answer-15.example", "answer-16.example", "answer-17.example", "answer-18.example", "answer-19.example", "answer-20.example", "answer-21.example", "answer-22.example", "answer-23.example", "answer-24.example", "answer-25.example", "answer-26.example", "answer-27.example", "answer-28.example", "answer-29.example", "answer-30.example", "answer-31.example", "answer-32.example"]}, "want": ["inserted"], "stored": {"_vedetta.source.truncated_fields": ["dns_answers"]}},
-        {"record": {"domain": "{{name-254}}"}, "want": ["rejected:domain_too_long"]}
+        {"record": {"domain": "{{name-1025}}"}, "want": ["rejected:domain_too_long"]}
       ],
-      "expect": {"inserted": 2, "duplicate": 0, "rejected": 4, "evidence": [{"detector": "dns_tunnel", "count": 1}], "findings": [{"detector": "dns_tunnel", "count": 1}]}
+      "expect": {"inserted": 3, "duplicate": 0, "rejected": 4, "evidence": [{"detector": "dns_tunnel", "count": 2}], "findings": [{"detector": "dns_tunnel", "count": 2, "occurrences": 2}]}
+    },
+    {
+      "id": "sensor.all_refused",
+      "class": "near_match",
+      "origin": "sensor_dns",
+      "note": "A delivery of which nothing can be used shows the sensor as failed. One refused row among good ones does not.",
+      "events": [
+        {"batch": "a", "record": {"domain": "www.example"}, "want": ["inserted"]},
+        {"batch": "b", "record": {"domain": "www.example", "client_ip": null}, "want": ["rejected:missing_client"]},
+        {"batch": "b", "record": {"domain": " "}, "want": ["rejected:missing_domain"]},
+        {"batch": "b", "record": {"domain": "www.example", "observation_id": null, "timestamp": null}, "want": ["rejected:missing_event_identity"]},
+        {"sensor": "sensor-placeholder-2", "batch": "c", "record": {"domain": "www.example"}, "want": ["inserted"]},
+        {"sensor": "sensor-placeholder-2", "batch": "c", "record": {"domain": " "}, "want": ["rejected:missing_domain"]}
+      ],
+      "expect": {"inserted": 2, "duplicate": 0, "rejected": 4, "findings": [], "health": {"sensor:sensor-placeholder-1": "error", "sensor:sensor-placeholder-2": "healthy"}}
+    },
+    {
+      "id": "sensor.recovers",
+      "class": "positive",
+      "origin": "sensor_dns",
+      "note": "The next usable delivery clears the failure.",
+      "events": [
+        {"batch": "a", "record": {"domain": "www.example", "client_ip": null}, "want": ["rejected:missing_client"]},
+        {"batch": "b", "record": {"domain": "www.example"}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 1, "duplicate": 0, "rejected": 1, "findings": [], "health": {"sensor:sensor-placeholder-1": "healthy"}}
     },
     {
       "id": "sensor.foreign_token",

@@ -60,7 +60,7 @@
         {"origin": "collector", "at": [20], "batch": "c", "record": {"blocked": false, "action": "allow"}, "want": ["inserted", "duplicate"]},
         {"origin": "collector", "batch": "c", "record": {"event_type": "unknown"}, "want": ["rejected:unsupported_event_type", "rejected:unsupported_event_type"]},
         {"origin": "adguard", "at": [30], "batch": "g", "record": {"question": {"name": "three.example", "type": "A", "class": "IN"}}, "want": ["inserted", "duplicate"]},
-        {"origin": "adguard", "at": [31], "batch": "g", "record": {"question": {"name": "{{name-300}}", "type": "A", "class": "IN"}}, "want": ["rejected:domain_too_long", "rejected:domain_too_long"]}
+        {"origin": "adguard", "at": [31], "batch": "g", "record": {"question": {"name": "{{name-1100}}", "type": "A", "class": "IN"}}, "want": ["rejected:domain_too_long", "rejected:domain_too_long"]}
       ],
       "expect": {"inserted": 5, "duplicate": 5, "rejected": 6, "merged": 2, "findings": []}
     },

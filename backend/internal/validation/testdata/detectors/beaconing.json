@@ -35,6 +35,19 @@
       "expect": {"inserted": 10, "duplicate": 0, "rejected": 0, "evidence": [{"detector": "beaconing", "count": 3}], "findings": [{"detector": "beaconing", "count": 1, "occurrences": 3}]}
     },
     {
+      "id": "beaconing.late_samples",
+      "class": "positive",
+      "origin": "sensor_dns",
+      "note": "Two queries from two hours before arrive in the middle of a rhythm, and one query of the other rhythm arrives after its successors. Neither hides the eighth query.",
+      "events": [
+        {"at": [0, 300, 600, 900, 1200, 1500, 1800], "record": {"domain": "checkin.example"}, "want": ["inserted"]},
+        {"at": [-7200, -6900], "record": {"domain": "checkin.example"}, "want": ["inserted"]},
+        {"at": [2100], "record": {"domain": "checkin.example"}, "want": ["inserted"], "stored": {"_vedetta.detection.beacon.samples": 8}},
+        {"at": [0, 300, 900, 1200, 600, 1500, 1800, 2100], "record": {"domain": "checkin2.example"}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 18, "duplicate": 0, "rejected": 0, "evidence": [{"detector": "beaconing", "count": 2}], "findings": [{"detector": "beaconing", "count": 2, "occurrences": 2}]}
+    },
+    {
       "id": "beaconing.negative",
       "class": "negative",
       "origin": "sensor_dns",

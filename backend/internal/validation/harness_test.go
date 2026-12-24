@@ -218,7 +218,7 @@ func (c *core) apply(setup Setup) {
 	for _, rule := range setup.Allowlist {
 		c.mustPost("/api/v1/whitelist", "admin", map[string]any{
 			"name": "fixture", "category": "custom", "enabled": true,
-			"domain_pattern": expand(rule.Domain), "source_ip_pattern": expand(rule.SourceIP),
+			"domain_pattern": expand(rule.Domain + rule.Pattern), "source_ip_pattern": expand(rule.SourceIP),
 		})
 	}
 	for _, rule := range setup.Suppress {
@@ -285,7 +285,9 @@ var (
 )
 
 // expand replaces the placeholders. {{text-65}} is a text of 65 bytes, and
-// {{name-254}} is a domain name of 254 bytes.
+// {{name-254}} is a domain name of 254 bytes. {{highbyte-253}} is a name of 253 bytes
+// whose labels are not UTF-8. It arrives with U+FFFD for each of those bytes, so its
+// text is about three times as long.
 func expand(value string) string {
 	value = addressRE.ReplaceAllStringFunc(value, func(token string) string {
 		parts := addressRE.FindStringSubmatch(token)
@@ -297,11 +299,14 @@ func expand(value string) string {
 		switch parts[1] {
 		case "text":
 			return strings.Repeat("x", number)
-		case "name":
+		case "name", "highbyte":
 			const label, tail = 60, ".example"
 			head := []byte(strings.Repeat("a", number-len(tail)))
 			for i := label; i < len(head)-1; i += label + 1 {
 				head[i] = '.'
+			}
+			if parts[1] == "highbyte" {
+				return strings.ReplaceAll(string(head), "a", "\uFFFD") + tail
 			}
 			return string(head) + tail
 		}

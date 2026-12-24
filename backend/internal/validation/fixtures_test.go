@@ -321,23 +321,30 @@ func (r *runner) checkRow(item record, row storedRow, started time.Time) {
 }
 
 // checkCounters compares the sum of all responses with the stored counters and
-// with what detection health shows.
+// with what detection health shows, and the states that the case names.
 func (r *runner) checkCounters() {
 	r.t.Helper()
 	response := send(r.t.Context(), r.router, http.MethodGet, "/api/v1/health/detection", r.tokens["admin"], nil, nil)
 	var health struct {
 		Sources []struct {
 			ID       string                    `json:"id"`
+			State    string                    `json:"state"`
 			Counters *store.CollectionCounters `json:"counters"`
 		} `json:"sources"`
 	}
 	if err := json.Unmarshal(response.Body.Bytes(), &health); err != nil || response.Code != http.StatusOK {
 		r.t.Fatalf("detection health: %d %v", response.Code, err)
 	}
-	shown := map[string]store.CollectionCounters{}
+	shown, states := map[string]store.CollectionCounters{}, map[string]string{}
 	for _, source := range health.Sources {
+		states[source.ID] = source.State
 		if source.Counters != nil {
 			shown[source.ID] = *source.Counters
+		}
+	}
+	for source, want := range r.item.Expect.Health {
+		if states[source] != want {
+			r.t.Errorf("%s: detection health shows the state %q, want %q", source, states[source], want)
 		}
 	}
 	for source, sent := range r.bySource {

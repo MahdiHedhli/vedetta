@@ -114,6 +114,7 @@ type Indicator struct {
 
 type Rule struct {
 	Domain   string `json:"domain,omitempty"`
+	Pattern  string `json:"pattern,omitempty"` // allowlist only: a domain with wildcards, instead of Domain
 	SourceIP string `json:"source_ip,omitempty"`
 }
 
@@ -161,6 +162,8 @@ type Expect struct {
 	Failed    int       `json:"failed,omitempty"`
 	Evidence  []Finding `json:"evidence,omitempty"`
 	Findings  []Finding `json:"findings"`
+	// Health is the state of a source in detection health after the last delivery.
+	Health map[string]string `json:"health,omitempty"`
 }
 
 type Finding struct {

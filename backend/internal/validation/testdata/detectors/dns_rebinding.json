@@ -39,6 +39,17 @@
       "expect": {"inserted": 4, "duplicate": 0, "rejected": 0, "evidence": [{"detector": "dns_rebinding", "count": 1}], "findings": [{"detector": "dns_rebinding", "count": 1, "occurrences": 1}]}
     },
     {
+      "id": "dns_rebinding.alias_first",
+      "class": "positive",
+      "origin": "sensor_dns",
+      "note": "Both responses start with an alias. The first address after it decides.",
+      "events": [
+        {"record": {"domain": "rebind.example", "answers": ["target.example", "198.51.100.10"]}, "want": ["inserted"], "stored": {"resolved_ip": "198.51.100.10"}},
+        {"at": [60], "record": {"domain": "rebind.example", "answers": ["target.example", "@private-1"]}, "want": ["inserted"]}
+      ],
+      "expect": {"inserted": 2, "duplicate": 0, "rejected": 0, "evidence": [{"detector": "dns_rebinding", "count": 1}], "findings": [{"detector": "dns_rebinding", "count": 1}]}
+    },
+    {
       "id": "dns_rebinding.negative",
       "class": "negative",
       "origin": "sensor_dns",
@@ -86,6 +97,22 @@
         {"at": [180], "record": {"domain": "{{vendor-2:host}}", "answers": ["@private-1"]}, "want": ["inserted"]}
       ],
       "expect": {"inserted": 4, "duplicate": 0, "rejected": 0, "evidence": [{"detector": "dns_rebinding", "count": 1}], "findings": [{"detector": "dns_rebinding", "count": 1}]}
+    },
+    {
+      "id": "dns_rebinding.allowlist_wildcard",
+      "class": "allowlist",
+      "origin": "sensor_dns",
+      "note": "A wildcard rule covers names below the dot. It covers neither a name that only ends the same way nor the domain itself.",
+      "setup": {"allowlist": [{"pattern": "*.x.example"}]},
+      "events": [
+        {"record": {"domain": "www.x.example", "answers": ["198.51.100.10"]}, "want": ["inserted"]},
+        {"at": [60], "record": {"domain": "www.x.example", "answers": ["@private-1"]}, "want": ["inserted"], "stored": {"tags": ["whitelisted"]}},
+        {"at": [120], "record": {"domain": "evilx.example", "answers": ["198.51.100.10"]}, "want": ["inserted"]},
+        {"at": [180], "record": {"domain": "evilx.example", "answers": ["@private-1"]}, "want": ["inserted"], "stored": {"tags": ["dns_rebinding"]}},
+        {"at": [240], "record": {"domain": "x.example", "answers": ["198.51.100.10"]}, "want": ["inserted"]},
+        {"at": [300], "record": {"domain": "x.example", "answers": ["@private-1"]}, "want": ["inserted"], "stored": {"tags": ["dns_rebinding"]}}
+      ],
+      "expect": {"inserted": 6, "duplicate": 0, "rejected": 0, "evidence": [{"detector": "dns_rebinding", "count": 2}], "findings": [{"detector": "dns_rebinding", "count": 2}]}
     },
     {
       "id": "dns_rebinding.suppression",
