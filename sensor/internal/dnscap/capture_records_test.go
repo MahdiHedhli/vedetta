@@ -199,12 +199,23 @@ func TestParsePacketDecodesCommonRecordTypes(t *testing.T) {
 	}
 }
 
-func TestParsePacketEscapesUnprintableAnswerNames(t *testing.T) {
-	query := parseWire(t, true, "portal.example", 5,
-		[]wireRecord{{"portal.example", 5, 1, wireName("a\x1b[31m\xff.example")}}, nil)
-	const want = `a\027[31m\255.example`
-	if len(query.Answers) != 1 || query.Answers[0] != want || query.AnswerRecords[0].Data != want {
-		t.Fatalf("answers=%q records=%+v, want %q", query.Answers, query.AnswerRecords, want)
+// Typed records are printable ASCII. The legacy list keeps the bytes that Core and its
+// indicator matching have always received.
+func TestOnlyTypedRecordsEscapeAnswerNames(t *testing.T) {
+	const name = "caf\u00e9\x1b[31m\\.example"
+	const escaped = `caf\195\169\027[31m\092.example`
+	for _, qtype := range []uint16{2, 5, 12} {
+		query := parseWire(t, true, "portal.example", qtype, []wireRecord{{"portal.example", qtype, 1, wireName(name)}}, nil)
+		if !reflect.DeepEqual(query.Answers, []string{name}) || query.AnswerRecords[0].Data != escaped {
+			t.Errorf("type %d: answers=%q records=%+v, want %q and %q", qtype, query.Answers, query.AnswerRecords, name, escaped)
+		}
+	}
+
+	alias := wireRecord{"www.example", 5, 1, wireName("portal.example")}
+	query := parseWire(t, true, "www.example", 65, []wireRecord{alias, {"portal.example", 65, 1, wireSVCB(1, name)}},
+		[]wireRecord{{name, 1, 1, ipv4(t, "192.0.2.10")}})
+	if want := []string{"portal.example", name, "192.0.2.10"}; !reflect.DeepEqual(query.Answers, want) || query.AnswerRecords[1].Data != "1 "+escaped {
+		t.Errorf("service target: answers=%q records=%+v, want %q", query.Answers, query.AnswerRecords, want)
 	}
 }
 

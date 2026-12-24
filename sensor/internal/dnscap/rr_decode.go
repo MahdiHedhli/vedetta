@@ -117,6 +117,7 @@ func (t *recordText) quoted(raw []byte) {
 type svcbData struct {
 	Priority uint16
 	Target   string // escaped presentation name without trailing dot; "." for the owner itself
+	RawName  string // the target's label bytes joined by dots, as in the legacy Answers list
 	ALPN     []string
 	Port     uint16
 	HasPort  bool
@@ -128,28 +129,30 @@ type svcbData struct {
 }
 
 // decodeUncompressedName reads a name that the record's specification forbids from
-// being compressed and returns its escaped text and encoded length.
-func decodeUncompressedName(data []byte) (string, int, error) {
-	var name strings.Builder
+// being compressed and returns its escaped text, its raw labels, and its encoded length.
+func decodeUncompressedName(data []byte) (escaped, raw string, size int, err error) {
+	var name, plain strings.Builder
 	for offset := 0; offset < len(data) && offset < 255; {
 		size := int(data[offset])
 		offset++
 		if size == 0 {
 			if name.Len() == 0 {
-				return ".", offset, nil
+				return ".", "", offset, nil
 			}
-			return name.String(), offset, nil
+			return name.String(), plain.String(), offset, nil
 		}
 		if size > 63 || size > len(data)-offset || offset+size >= 255 {
-			return "", 0, errMalformedRData
+			return "", "", 0, errMalformedRData
 		}
 		if name.Len() > 0 {
 			name.WriteByte('.')
+			plain.WriteByte('.')
 		}
 		name.WriteString(escapeWire(data[offset:offset+size], " ."))
+		plain.Write(data[offset : offset+size])
 		offset += size
 	}
-	return "", 0, errMalformedRData
+	return "", "", 0, errMalformedRData
 }
 
 // decodeSVCB decodes SVCB/HTTPS rdata. A record that violates the RFC 9460 wire
@@ -158,11 +161,11 @@ func decodeSVCB(rdata []byte) (svcbData, error) {
 	if len(rdata) < 3 {
 		return svcbData{}, errMalformedRData
 	}
-	target, size, err := decodeUncompressedName(rdata[2:])
+	target, rawName, size, err := decodeUncompressedName(rdata[2:])
 	if err != nil {
 		return svcbData{}, err
 	}
-	out := svcbData{Priority: binary.BigEndian.Uint16(rdata), Target: target}
+	out := svcbData{Priority: binary.BigEndian.Uint16(rdata), Target: target, RawName: rawName}
 	if out.Priority == 0 {
 		return out, nil // AliasMode: parameters carry no meaning and must be ignored
 	}
@@ -464,8 +467,14 @@ func (c *answerCollector) addOther(rr *layers.DNSResourceRecord, text *recordTex
 	return true
 }
 
+// legacyName is the form the Answers list has always used: the name as captured. Only
+// typed records are escaped.
+func legacyName(raw string) string {
+	return strings.TrimSuffix(strings.TrimSpace(raw), ".")
+}
+
 func (c *answerCollector) addName(raw []byte) {
-	name := strings.TrimSuffix(strings.TrimSpace(escapeWire(raw, "")), ".")
+	name := legacyName(string(raw))
 	if name == "" {
 		return
 	}
@@ -494,7 +503,7 @@ func (c *answerCollector) addServiceAddress(addr netip.Addr) {
 func (c *answerCollector) addServiceValue(value string) {
 	// Twice the answer cap of distinct values is always enough to overflow, and so
 	// flag, the answer list. An overlong target flags its typed record instead.
-	if len(value) <= maxDNSAnswerBytes && len(c.service) < 2*maxDNSAnswers && !containsAnswer(c.service, value) {
+	if value != "" && len(value) <= maxDNSAnswerBytes && len(c.service) < 2*maxDNSAnswers && !containsAnswer(c.service, value) {
 		c.service = append(c.service, value)
 	}
 }
@@ -504,7 +513,7 @@ func (c *answerCollector) addService(rr *layers.DNSResourceRecord, svcb svcbData
 	if svcb.Target == "." {
 		owner = ownerKey(rr.Name)
 	} else {
-		c.addServiceValue(svcb.Target)
+		c.addServiceValue(legacyName(svcb.RawName))
 	}
 	c.relate(owner)
 	for _, hints := range [][]netip.Addr{svcb.IPv4Hint, svcb.IPv6Hint} {

@@ -136,7 +136,8 @@ sends typed `answer_records` (`type`, `ttl`, `data`) beside the legacy `answers`
 | HINFO | quoted CPU and OS strings |
 | TXT | rdata length only; the text is never sent |
 
-`data` is printable ASCII: other bytes are escaped as `\DDD`. A response reports at most
+`data` is printable ASCII: other bytes are escaped as `\DDD`. Names in `answers` keep the
+captured bytes, as before. A response reports at most
 16 records of 255 bytes and 32 legacy answers; `answers_truncated` marks anything omitted.
 Malformed records are skipped. Additional-section records are ignored unless their owner
 is a name given in the answer section, such as an MX, SRV, or NS target.

@@ -45,10 +45,9 @@ func FuzzDNSCapParsePacket(f *testing.F) {
 				t.Fatalf("bounds exceeded: domain=%d answers=%d records=%d", len(query.Domain), len(query.Answers), len(query.AnswerRecords))
 			}
 			for _, answer := range query.Answers {
-				if answer == "" {
-					t.Fatal("empty legacy answer")
+				if answer == "" || len(answer) > maxDNSAnswerBytes {
+					t.Fatalf("legacy answer of %d bytes", len(answer))
 				}
-				checkRecordText(t, answer)
 			}
 			for _, record := range query.AnswerRecords {
 				if record.Type == "" || record.Data == "" {
