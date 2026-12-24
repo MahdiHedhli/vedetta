@@ -25,7 +25,7 @@ short overlap again on each poll. Records in it count again, as duplicate or rej
 
 | Reason | When |
 | --- | --- |
-| `domain_too_long` | Domain over 253 bytes |
+| `domain_too_long` | Domain over 1,024 bytes of text |
 | `field_too_long` | Another single-value field over its limit |
 | `metadata_too_large` | Metadata over 64 KiB after truncation |
 | `missing_client` | DNS record without a client address |
@@ -39,13 +39,18 @@ short overlap again on each poll. Records in it count again, as duplicate or rej
 
 | Field | Limit | Over the limit |
 | --- | --- | --- |
-| Domain | 253 bytes | Reject |
+| Domain | 1,024 bytes of text, without a trailing dot | Reject |
 | Short single values | 64 bytes | Reject |
 | Process name | 256 bytes | Reject |
 | Metadata | 64 KiB, after truncation | Reject |
 | DNS answers | 32 entries of 255 bytes | Truncate and record the field |
 | Tags | 32 entries of 64 bytes | Truncate and record the field |
 | `raw_log` | 8 KiB | Truncate and record the field |
+
+The domain limit counts the text that Core receives. DNS allows 253 bytes on the wire,
+but a byte that is not UTF-8 arrives as U+FFFD (3 bytes) or as a `\DDD` escape (4
+bytes), so a legal name can be 1,012 bytes long here. Such names are typical of DNS
+tunnels and must reach the detectors.
 
 ## Go type
 

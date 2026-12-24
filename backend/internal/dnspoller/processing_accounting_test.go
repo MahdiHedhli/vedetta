@@ -26,7 +26,7 @@ type pollerFixture struct {
 
 func pollerFixtures(t *testing.T) map[string]func(*testing.T) pollerFixture {
 	t.Helper()
-	overLong := strings.Repeat(strings.Repeat("a", 60)+".", 5) + "example"
+	overLong := strings.Repeat(strings.Repeat("a", 60)+".", 17) + "example"
 	domains := []string{"first.example", overLong, "last.example"}
 	// In the recent past, so that Pi-hole's replay window covers the records.
 	base := time.Now().UTC().Add(-30 * time.Second).Truncate(time.Second)

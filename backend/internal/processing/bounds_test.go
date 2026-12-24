@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/vedetta-network/vedetta/backend/internal/dnsintel"
 	"github.com/vedetta-network/vedetta/backend/internal/models"
 	"github.com/vedetta-network/vedetta/backend/internal/store"
 )
@@ -29,6 +30,9 @@ func repeatStrings(value string, count int) []string {
 
 func TestBoundEventLimits(t *testing.T) {
 	domain253 := strings.Repeat("a.", 126) + "b"
+	// The longest name whose every byte arrives as a "\\DDD" escape.
+	escaped := strings.Repeat(strings.Repeat(`\255`, 62)+".", 4)
+	domainLimit := strings.Repeat("a.", MaxDomainBytes/2-1) + "bc"
 	meta := func(value map[string]any) string { return metadataJSON(t, value) }
 	pad := MaxEventMetadataBytes - len(`{"blob":""}`)
 	for _, tc := range []struct {
@@ -38,9 +42,11 @@ func TestBoundEventLimits(t *testing.T) {
 		truncated []string
 	}{
 		{name: "empty"},
-		{name: "domain at limit", event: models.Event{Domain: domain253}},
-		{name: "root dot is not counted", event: models.Event{Domain: domain253 + "."}},
-		{name: "domain over limit", event: models.Event{Domain: domain253 + "b"}, reason: RejectDomainTooLong},
+		{name: "longest plain domain", event: models.Event{Domain: domain253}},
+		{name: "long escaped domain", event: models.Event{Domain: escaped}},
+		{name: "domain at limit", event: models.Event{Domain: domainLimit}},
+		{name: "root dot is not counted", event: models.Event{Domain: domainLimit + "."}},
+		{name: "domain over limit", event: models.Event{Domain: domainLimit + "b"}, reason: RejectDomainTooLong},
 		{name: "scalar at limit", event: models.Event{QueryType: strings.Repeat("A", 64)}},
 		{name: "scalar over limit", event: models.Event{QueryType: strings.Repeat("A", 65)}, reason: RejectFieldTooLong},
 		{name: "source address over limit", event: models.Event{SourceIP: strings.Repeat("1", 65)}, reason: RejectFieldTooLong},
@@ -75,6 +81,27 @@ func TestBoundEventLimits(t *testing.T) {
 			}
 			if tc.reason == "" && tc.truncated == nil && event.Metadata != tc.event.Metadata {
 				t.Fatal("metadata within limits was rewritten")
+			}
+		})
+	}
+}
+
+// A name of 253 bytes on the wire can be much longer as text, because a byte that
+// is not UTF-8 arrives as U+FFFD or as an escape. It must still reach the detectors.
+func TestLongWireNamesReachDetectors(t *testing.T) {
+	for name, label := range map[string]string{
+		"replacement characters": strings.Repeat("\uFFFD", 50),
+		"escapes":                strings.Repeat(`\200`, 50),
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := newStatefulTestStore()
+			domain := strings.Repeat(label+".", 3) + "tunnel.example" // 167 bytes on the wire
+			result := newProcessorWithStore(db, dnsintel.NewEnricher(nil)).ProcessBatch(context.Background(), []IngressEnvelope{{
+				Origin: "sensor_dns", Event: models.Event{EventID: "tunnel", Timestamp: time.Now().UTC(), EventType: "dns_query", SourceHash: "s", Domain: domain},
+			}})[0]
+			record, _ := db.record("tunnel")
+			if !result.Inserted || record.Event.Domain != domain || !slices.Contains(record.Event.Tags, "dns_tunnel") {
+				t.Fatalf("result = %+v tags = %v", result, record.Event.Tags)
 			}
 		})
 	}
@@ -115,7 +142,7 @@ func TestProcessBatchRejectionIsTerminalAndIsolated(t *testing.T) {
 	cut.Event.Tags = repeatStrings("tag", 40)
 	cut.SourceMeta = sourceMeta
 	results := processor.ProcessBatch(context.Background(), []IngressEnvelope{
-		event("ok", "ok.example"), event("long", strings.Repeat("a", 254)), event("fails", "fails.example"), cut, event("ok", "ok.example"),
+		event("ok", "ok.example"), event("long", strings.Repeat("a", 1025)), event("fails", "fails.example"), cut, event("ok", "ok.example"),
 	})
 	if r := results[1]; !r.Rejected || r.RejectReason != RejectDomainTooLong || r.Err != nil || r.Inserted || r.Duplicate {
 		t.Fatalf("over-limit result = %+v", r)

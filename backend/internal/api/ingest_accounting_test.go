@@ -8,11 +8,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/vedetta-network/vedetta/backend/internal/auth"
+	"github.com/vedetta-network/vedetta/backend/internal/dnsintel"
 	"github.com/vedetta-network/vedetta/backend/internal/models"
 	"github.com/vedetta-network/vedetta/backend/internal/processing"
 	"github.com/vedetta-network/vedetta/backend/internal/store"
@@ -130,7 +132,7 @@ func dnsRow(domain string, extra map[string]any) map[string]any {
 	return row
 }
 
-func overLongDomain() string { return strings.Repeat("a.", 127) + "example" }
+func overLongDomain() string { return strings.Repeat("a.", 512) + "example" }
 
 func TestSensorDNSAccountsEveryRow(t *testing.T) {
 	srv, db := setupFileServer(t)
@@ -204,6 +206,22 @@ func TestOversizeFieldRejectedNotRetried(t *testing.T) {
 				t.Errorf("counters = %+v", row)
 			}
 		})
+	}
+}
+
+// 172 bytes on the wire, 491 as text once every byte that is not UTF-8 has
+// become U+FFFD.
+func TestSensorDNSKeepsLongWireNames(t *testing.T) {
+	srv, db := setupFileServer(t)
+	srv.Processor = processing.NewProcessor(db, dnsintel.NewEnricher(nil))
+	router := NewRouter(srv)
+	token := registerTestSensor(t, router, "sensor-wire")
+	domain := strings.Repeat(strings.Repeat("\xff", 40)+".", 4) + "example"
+	w := postSensorDNS(t, router, token, "sensor-wire", []map[string]any{dnsRow(domain, nil)})
+	wantFields(t, decodeBody(t, w), map[string]int{"received": 1, "inserted": 1, "rejected": 0})
+	result, err := db.QueryEvents(store.EventQueryParams{})
+	if err != nil || result.Total != 1 || !slices.Contains(result.Events[0].Tags, "dns_tunnel") {
+		t.Fatalf("stored = %+v err=%v", result.Events, err)
 	}
 }
 

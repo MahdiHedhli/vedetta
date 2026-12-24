@@ -69,7 +69,10 @@ order, so a check no longer has to look at every domain.
 | Firewall tuples | 25,000 | 5 MiB | one timestamp, key at most 256 bytes |
 
 Measured on linux/amd64 with 40-byte domain names (`BenchmarkDetectorStateMemory`).
-A 253-byte name adds about 200 bytes to its entry.
+A 253-byte name adds about 200 bytes to its entry, and one that arrives as 1,012 bytes
+of text adds about 1 KB. If every tracked name were that long, the beacon and rebinding
+tables would hold about 70 MiB more, and Core would pass the 200 MB target. That takes
+50,000 different names made up almost entirely of bytes that are not UTF-8.
 
 Caps of 100,000, 50,000 and 50,000 were measured first. A process holding those tables
 full used 293 MB, over the constitution's 200 MB target. With the caps above it used

@@ -13,7 +13,10 @@ import (
 // be a different value. Lists and raw log text are shortened instead: the event
 // is still useful without the rest.
 const (
-	MaxDomainBytes        = 253
+	// MaxDomainBytes applies to the text received. A name has at most 253 bytes on
+	// the wire, but one that is not UTF-8 arrives as U+FFFD (3 bytes) or as a "\DDD"
+	// escape (4 bytes), so a legal name can be up to 1012 bytes of text.
+	MaxDomainBytes        = 1024
 	MaxScalarBytes        = 64
 	MaxProcessBytes       = 256
 	MaxAnswers            = 32

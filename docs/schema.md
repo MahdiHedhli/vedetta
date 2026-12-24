@@ -238,7 +238,7 @@ One record over a limit never affects the rest of its batch.
 
 | Field | Limit | Over the limit |
 |-------|-------|----------------|
-| Domain | 253 bytes, not counting a trailing dot | rejected, `domain_too_long` |
+| Domain | 1,024 bytes of text, not counting a trailing dot. A legal 253-byte name can arrive as up to 1,012 bytes when it is not UTF-8 | rejected, `domain_too_long` |
 | Event type, query type, addresses, DNS source, segment, country, observation ID, direction, response code | 64 bytes each | rejected, `field_too_long` |
 | Process name | 256 bytes | rejected, `field_too_long` |
 | DNS answers | 32 of 255 bytes | shortened |
