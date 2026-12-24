@@ -123,6 +123,23 @@ failed event therefore costs no history however often it is retried. Two limits 
 - A failed event for an existing entry still refreshes how recently it was seen. Its
   contents are restored.
 
+### Late events
+
+A source can deliver old events between live ones, for example after a restart.
+
+- **Beacon.** Samples are kept in event order. One older than the pair's window is left
+  out, so late events cannot hide a beacon that is already in the window. If old samples
+  arrive first and live ones follow, the gap between them has the same effect as any
+  pause in a beacon: scoring recovers once 32 newer samples have replaced the old ones.
+- **Beacon, future times.** A sample dated ahead of the others stays newest until live
+  events pass it. Core limits event times to one hour ahead, so scoring of that pair can
+  be affected for that long.
+- **Rebinding.** The check uses the order of arrival, because the enricher passes it no
+  event time. A public answer that arrives late, after the private one, is not reported.
+  A private answer that arrives late, after a newer public one, is reported although the
+  order was the other way round. Pollers deliver each page oldest first, which keeps this
+  to backlogs that span deliveries. Fixing it needs a change in `enricher.go`.
+
 ### Which answer the detectors see
 
 The rebinding and bypass detectors look at one value per event, `resolved_ip`. For

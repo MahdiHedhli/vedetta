@@ -2,6 +2,7 @@ package dnsintel
 
 import (
 	"math"
+	"slices"
 	"sync"
 	"time"
 )
@@ -46,23 +47,39 @@ type beaconEntry struct {
 	lastSeen   time.Time
 }
 
-// record appends ts, keeping the most recent window timestamps. The backing array
-// starts small, since most pairs are seen once, and never grows past the window.
-func (entry *beaconEntry) record(ts time.Time, window int) {
+// record adds ts in event order, keeping the most recent window timestamps, and
+// reports whether it did. A source can deliver old events between live ones, for
+// example after a restart. One that is older than the whole window is left out: it
+// would only put a gap next to the live samples and hide their regularity.
+//
+// The backing array starts small, since most pairs are seen once, and never grows
+// past the window.
+func (entry *beaconEntry) record(ts time.Time, window int) bool {
 	window = max(window, 1)
-	entry.lastSeen = ts
-	if n := len(entry.timestamps); n >= window {
-		copy(entry.timestamps, entry.timestamps[n-window+1:])
-		entry.timestamps = entry.timestamps[:window]
-		entry.timestamps[window-1] = ts
-		return
+	n := len(entry.timestamps)
+	at := n
+	for at > 0 && ts.Before(entry.timestamps[at-1]) {
+		at--
 	}
-	if n := len(entry.timestamps); n == cap(entry.timestamps) {
+	if at == 0 && n > 0 {
+		return false
+	}
+	if at == n {
+		entry.lastSeen = ts
+	}
+	if n >= window {
+		// Drop the oldest and close the gap up to where ts belongs.
+		copy(entry.timestamps, entry.timestamps[1:at])
+		entry.timestamps[at-1] = ts
+		return true
+	}
+	if n == cap(entry.timestamps) {
 		grown := make([]time.Time, n, min(max(2*n, 1), window))
 		copy(grown, entry.timestamps)
 		entry.timestamps = grown
 	}
-	entry.timestamps = append(entry.timestamps, ts)
+	entry.timestamps = slices.Insert(entry.timestamps, at, ts)
+	return true
 }
 
 // BeaconResult holds the output of the beaconing analysis.
@@ -88,7 +105,8 @@ func NewBeaconDetector() *BeaconDetector {
 }
 
 // RecordAndScore records a DNS query timestamp and returns the current
-// beaconing assessment for the (source, domain) pair.
+// beaconing assessment for the (source, domain) pair. A query older than the
+// pair's window is not recorded and gets no score.
 func (bd *BeaconDetector) RecordAndScore(sourceHash, domain string, ts time.Time) BeaconResult {
 	bd.mu.Lock()
 	defer bd.mu.Unlock()
@@ -100,7 +118,9 @@ func (bd *BeaconDetector) RecordAndScore(sourceHash, domain string, ts time.Time
 		entry = &beaconEntry{}
 		bd.entries[key] = entry
 	}
-	entry.record(ts, bd.WindowSize)
+	if !entry.record(ts, bd.WindowSize) {
+		return BeaconResult{SampleCount: len(entry.timestamps)}
+	}
 
 	// Need minimum samples for meaningful statistics
 	if len(entry.timestamps) < bd.MinSamples {
