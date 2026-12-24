@@ -337,3 +337,20 @@ func sortedObservableCopy(values []models.Observable) []models.Observable {
 	})
 	return out
 }
+
+// PrimaryAnswer picks the answer that an adapter should put in Event.ResolvedIP, the
+// single value that the rebinding and resolver-bypass detectors look at: the first
+// address or, without one, the first answer. An alias usually comes before the address.
+// Do not derive an event ID from the result, so that redelivered events keep theirs.
+func PrimaryAnswer(answers []string) string {
+	first := ""
+	for _, answer := range answers {
+		if net.ParseIP(strings.TrimSpace(answer)) != nil {
+			return answer
+		}
+		if first == "" {
+			first = answer
+		}
+	}
+	return first
+}

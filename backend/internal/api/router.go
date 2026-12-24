@@ -2297,9 +2297,10 @@ func (s *Server) handleSensorDNS(w http.ResponseWriter, r *http.Request) {
 		}
 		if len(q.Answers) > 0 {
 			metadata["dns_answers"] = q.Answers
-			// Also surface first answer in ResolvedIP for backward/ simple views
+			// Also surface one answer in ResolvedIP for simple views and the
+			// detectors. The event ID above is derived without it.
 			if event.ResolvedIP == "" {
-				event.ResolvedIP = q.Answers[0]
+				event.ResolvedIP = processing.PrimaryAnswer(q.Answers)
 			}
 		}
 		if len(q.AnswerRecords) > 0 {

@@ -122,6 +122,15 @@ failed event therefore costs no history however often it is retried. Two limits 
 - A failed event for an existing entry still refreshes how recently it was seen. Its
   contents are restored.
 
+### Which answer the detectors see
+
+The rebinding and bypass detectors look at one value per event, `resolved_ip`. For
+sensor DNS that is now the first address among the answers, or the first answer if there
+is no address. Before, it was always the first answer, which for most public names is an
+alias. Event IDs do not depend on it. Pi-hole reports only an alias, never an address, so
+its events cannot show rebinding. If one response holds both a public and a private
+address, only the first is checked.
+
 ### DNS context
 
 Answer records are stored in event metadata. Existing detectors keep using the

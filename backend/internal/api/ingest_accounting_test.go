@@ -225,6 +225,38 @@ func TestSensorDNSKeepsLongWireNames(t *testing.T) {
 	}
 }
 
+// Most public names answer with an alias before the address. The rebinding detector
+// looks at one address per response, so it must be given one.
+func TestSensorDNSDetectsRebindingBehindAlias(t *testing.T) {
+	srv, db := setupFileServer(t)
+	srv.Processor = processing.NewProcessor(db, dnsintel.NewEnricher(nil))
+	router := NewRouter(srv)
+	token := registerTestSensor(t, router, "sensor-rebinding")
+	for i, answers := range [][]string{{"alias.example", "198.51.100.10"}, {"alias.example", "192.168.1.20"}} {
+		w := postSensorDNS(t, router, token, "sensor-rebinding", []map[string]any{
+			dnsRow("rebind.example", map[string]any{"observation_id": fmt.Sprint("obs-", i), "timestamp": observedMillis + int64(i)*60_000, "answers": answers}),
+		})
+		wantFields(t, decodeBody(t, w), map[string]int{"inserted": 1})
+	}
+	result, err := db.QueryEvents(store.EventQueryParams{Domain: "rebind.example", Sort: "timestamp", Order: "asc"})
+	if err != nil || result.Total != 2 {
+		t.Fatalf("total=%d err=%v", result.Total, err)
+	}
+	first, second := result.Events[0], result.Events[1]
+	if first.ResolvedIP != "198.51.100.10" || slices.Contains(first.Tags, "dns_rebinding") {
+		t.Errorf("public response: resolved %q tags %v", first.ResolvedIP, first.Tags)
+	}
+	if second.ResolvedIP != "192.168.1.20" || !slices.Contains(second.Tags, "dns_rebinding") {
+		t.Errorf("private response: resolved %q tags %v", second.ResolvedIP, second.Tags)
+	}
+	// Redelivery must find rows that were stored when ResolvedIP held the alias.
+	asSent := models.Event{SourceIP: "192.0.2.77", ServerIP: "192.0.2.53", Domain: "rebind.example", QueryType: "A", DNSSource: "passive_capture"}
+	if want := deterministicSensorDNSObservationEventID("sensor-rebinding", time.UnixMilli(observedMillis).UTC(), asSent,
+		[]string{"alias.example", "198.51.100.10"}, "", "", "", "obs-0"); first.EventID != want {
+		t.Errorf("event id = %s, want %s: it depends on the chosen answer", first.EventID, want)
+	}
+}
+
 func TestSensorDNSMixedBatchIsolatesBadRows(t *testing.T) {
 	srv, db := setupFileServer(t)
 	router := NewRouter(srv)
