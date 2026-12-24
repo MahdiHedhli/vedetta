@@ -60,6 +60,13 @@ func (s *Server) recordAccounting(ctx context.Context, sourceID string, accounti
 	}
 }
 
+// markSensorError records that a delivery from a sensor brought nothing usable.
+func (s *Server) markSensorError(ctx context.Context, sensorID, message string) {
+	if err := s.DB.MarkCollectionError(ctx, sensorSourceID(sensorID), "sensor", "Sensor "+sensorID, message, time.Now().UTC()); err != nil {
+		log.Printf("Mark sensor health error: %v", err)
+	}
+}
+
 // refuseRequest counts a request whose records cannot be enumerated as a single
 // record: rejected for the given reason or, when transport failed before the body
 // arrived and there is no reason, failed.
@@ -139,15 +146,15 @@ func decodeSensorDNSQuery(raw json.RawMessage) (sensorDNSQuery, string) {
 	return query, ""
 }
 
-// authenticatedSensorSource names the counters row of the sensor behind an
-// already authenticated request whose body could not be decoded.
-func (s *Server) authenticatedSensorSource(r *http.Request) (string, bool) {
+// authenticatedSensorID identifies the sensor behind an already authenticated
+// request whose body could not be decoded.
+func (s *Server) authenticatedSensorID(r *http.Request) (string, bool) {
 	token := auth.GetTokenFromContext(r)
 	if token == nil || token.Scope != auth.ScopeSensor || token.SensorID == "" {
 		return "", false
 	}
 	active, err := s.DB.SensorActive(token.SensorID)
-	return sensorSourceID(token.SensorID), err == nil && active
+	return token.SensorID, err == nil && active
 }
 
 // --- Sensor heartbeat health ---

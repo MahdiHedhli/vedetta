@@ -316,7 +316,8 @@ first 1,024 different answers received, so a finding can name one that is not st
 ```
 
 `accepted` is `inserted + duplicates`. Rejected rows do not change the 200 status,
-because sending them again cannot help. Processing stops after 12 seconds; a 500
+because sending them again cannot help. If every row was refused, detection health shows
+the sensor source as failed until a later delivery is accepted. Processing stops after 12 seconds; a 500
 response adds `failed`, and the sender should repeat the whole request, since stored
 events come back as duplicates.
 

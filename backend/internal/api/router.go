@@ -2172,8 +2172,9 @@ func (s *Server) handleSensorDNS(w http.ResponseWriter, r *http.Request) {
 	}
 
 	refuse := func(status int, message, reason string) {
-		if sourceID, ok := s.authenticatedSensorSource(r); ok {
-			s.refuseRequest(r.Context(), sourceID, reason)
+		if sensorID, ok := s.authenticatedSensorID(r); ok {
+			s.markSensorError(r.Context(), sensorID, "sensor DNS request refused: "+message)
+			s.refuseRequest(r.Context(), sensorSourceID(sensorID), reason)
 		}
 		writeJSON(w, status, map[string]any{"error": message})
 	}
@@ -2220,7 +2221,7 @@ func (s *Server) handleSensorDNS(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(body.Queries) > maxSensorDNSQueries {
 		accounting.Reject(processing.RejectRequestTooLarge, len(body.Queries))
-		_ = s.DB.MarkCollectionError(r.Context(), sourceID, "sensor", "Sensor "+sensorID, "request is over the query limit", time.Now().UTC())
+		s.markSensorError(r.Context(), sensorID, "request is over the query limit")
 		respond(http.StatusRequestEntityTooLarge, map[string]any{
 			"error": processing.RejectRequestTooLarge, "max_queries": maxSensorDNSQueries,
 		})
@@ -2326,7 +2327,15 @@ func (s *Server) handleSensorDNS(w http.ResponseWriter, r *http.Request) {
 		events = append(events, event)
 	}
 
+	// A delivery in which every row was refused is no proof of healthy collection.
+	markNoneAccepted := func() {
+		s.markSensorError(r.Context(), sensorID, fmt.Sprintf(
+			"sensor batch contained no accepted queries (received=%d rejected=%d)", accounting.Received, accounting.Rejected))
+	}
 	if len(events) == 0 {
+		if accounting.Received > 0 {
+			markNoneAccepted()
+		}
 		respond(http.StatusOK, nil)
 		return
 	}
@@ -2343,13 +2352,14 @@ func (s *Server) handleSensorDNS(w http.ResponseWriter, r *http.Request) {
 	accounting.AddDispositions(summary.BatchAccounting)
 	if summary.Failed > 0 {
 		log.Printf("Sensor DNS processing failures: %d (first: %v)", summary.Failed, summary.FirstError)
-		_ = s.DB.MarkCollectionError(r.Context(), sourceID, "sensor", "Sensor "+sensorID, "event processing failed", time.Now().UTC())
+		s.markSensorError(r.Context(), sensorID, "event processing failed")
 		respond(http.StatusInternalServerError, map[string]any{"error": "processing failed", "failed": summary.Failed})
 		return
 	}
 	acceptedCount := summary.Inserted + summary.Duplicates
-	if acceptedCount > 0 {
-		// A batch in which every row was refused is no proof of healthy collection.
+	if acceptedCount == 0 {
+		markNoneAccepted()
+	} else {
 		_ = s.DB.MarkCollectionSuccess(r.Context(), sourceID, "sensor", "Sensor "+sensorID, int64(acceptedCount), time.Now().UTC())
 	}
 

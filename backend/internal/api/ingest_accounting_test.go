@@ -257,6 +257,55 @@ func TestSensorDNSDetectsRebindingBehindAlias(t *testing.T) {
 	}
 }
 
+func sensorHealth(t *testing.T, db *store.DB, sourceID string) (status, lastError string, succeeded bool) {
+	t.Helper()
+	health, err := db.ListCollectionSourceHealth(t.Context(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, source := range health {
+		if source.SourceID == sourceID {
+			return source.Status, source.Error, source.LastSuccess != nil
+		}
+	}
+	return "", "", false
+}
+
+// A delivery from which nothing was accepted is no proof of healthy collection.
+func TestSensorDNSWithoutAcceptedRowsIsAnError(t *testing.T) {
+	for name, body := range map[string]string{
+		"refused by the handler": `{"queries":[{"domain":"x.example"},7]}`,
+		// This query type passes the first check and grows when it is upper-cased.
+		"refused by the processor": `{"queries":[{"timestamp":1773310272123,"client_ip":"192.0.2.7","domain":"x.example","query_type":"` + strings.Repeat("\u0250", 32) + `"}]}`,
+		"not decodable":            `{"queries":`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv, db := setupFileServer(t)
+			router := NewRouter(srv)
+			token := registerTestSensor(t, router, "sensor-refused")
+			postRaw(router, "/api/v1/sensor/dns", token, "sensor-refused", []byte(body))
+			status, message, succeeded := sensorHealth(t, db, "sensor:sensor-refused")
+			if status != "error" || message == "" || succeeded {
+				t.Fatalf("health = %q %q succeeded=%v, want an error", status, message, succeeded)
+			}
+
+			if w := postSensorDNS(t, router, token, "sensor-refused", []map[string]any{dnsRow("good.example", nil), dnsRow("", nil)}); w.Code != http.StatusOK {
+				t.Fatalf("status = %d", w.Code)
+			}
+			if status, _, succeeded := sensorHealth(t, db, "sensor:sensor-refused"); status != "healthy" || !succeeded {
+				t.Fatalf("health after an accepted row = %q succeeded=%v", status, succeeded)
+			}
+			// An empty delivery says nothing either way.
+			if w := postSensorDNS(t, router, token, "sensor-refused", []map[string]any{}); w.Code != http.StatusOK {
+				t.Fatalf("status = %d", w.Code)
+			}
+			if status, _, _ := sensorHealth(t, db, "sensor:sensor-refused"); status != "healthy" {
+				t.Fatalf("health after an empty delivery = %q", status)
+			}
+		})
+	}
+}
+
 func TestSensorDNSMixedBatchIsolatesBadRows(t *testing.T) {
 	srv, db := setupFileServer(t)
 	router := NewRouter(srv)
