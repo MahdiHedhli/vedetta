@@ -37,7 +37,7 @@ Public-beta hardening. Highlights in flight:
 ## [0.1.0-beta.1] - 2026-mm-dd
 -->
 
-## [0.1.0-beta.5] - Pending release
+## [0.1.0-beta.5]
 
 Fixes a Core crash that ordinary AdGuard Home blocking can trigger. Upgrade Core and
 every sensor. See the [release notes](docs/releases/v0.1.0-beta.5.md).
