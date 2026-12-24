@@ -3,6 +3,7 @@ package dnspoller
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -175,6 +176,24 @@ func (h *adGuardHarness) wantHealth(want string) {
 		}
 	}
 	h.t.Fatal("no adguard collection health recorded")
+}
+
+// storeAsEarlierBuild stores the rows of the log the way builds before stable IDs
+// did: under the ID of the row exactly as received.
+func (h *adGuardHarness) storeAsEarlierBuild() {
+	h.t.Helper()
+	queries, err := h.poller.client.FetchQueries(context.Background(), 100)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	for _, query := range queries {
+		event := h.poller.adguardQueryToEvent(query)
+		event.EventID = adGuardEventID(query)
+		result := h.poller.processor.ProcessBatch(context.Background(), []processing.IngressEnvelope{{Event: *event, Origin: "adguard"}})
+		if !result[0].Inserted {
+			h.t.Fatalf("seed row not stored: %+v", result[0])
+		}
+	}
 }
 
 func (h *adGuardHarness) activity() string {
@@ -430,18 +449,7 @@ func TestAdGuardRowsStoredByEarlierBuildsAreNotDuplicated(t *testing.T) {
 		row["rules"] = []any{map[string]any{"filter_list_id": 7, "text": "||earlier.example^"}}
 	}
 	h.fake.add(rows...)
-	queries, err := h.poller.client.FetchQueries(context.Background(), 100)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, query := range queries {
-		event := h.poller.adguardQueryToEvent(query)
-		event.EventID = adGuardEventID(query)
-		result := h.poller.processor.ProcessBatch(context.Background(), []processing.IngressEnvelope{{Event: *event, Origin: "adguard"}})
-		if !result[0].Inserted {
-			t.Fatalf("seed row not stored: %+v", result[0])
-		}
-	}
+	h.storeAsEarlierBuild()
 	h.poll(2)
 	h.wantStored(10)
 }
@@ -727,6 +735,38 @@ func TestAdGuardClockFarAheadDoesNotRestartCatchUp(t *testing.T) {
 	h.poll(1)
 	h.wantStored(3 + 2400 + 1)
 	h.wantHealth("healthy")
+}
+
+// Upgrading Core and AdGuard Home at the same time changes the row and the ID rule
+// together: the stored ID covers rule, filterId and the client name.
+func TestAdGuardUpgradingCoreAndAdGuardTogetherDoesNotDuplicateNamedClients(t *testing.T) {
+	h := newAdGuardHarness(t)
+	rows := adGuardRows(adGuardBase(), "blocked", 10)
+	for _, row := range rows {
+		row["client_info"] = map[string]any{"name": "tablet"}
+		row["rules"] = []any{map[string]any{"filter_list_id": 7, "text": "||blocked.example^"}}
+		row["rule"], row["filterId"] = "||blocked.example^", 7
+	}
+	h.fake.add(rows...)
+	h.storeAsEarlierBuild()
+	h.fake.mu.Lock()
+	for _, row := range rows {
+		delete(row, "rule")
+		delete(row, "filterId")
+	}
+	h.fake.mu.Unlock()
+	h.poll(2)
+	h.wantStored(10)
+}
+
+func TestAdGuardStoredIDLookupFailureIsReturned(t *testing.T) {
+	query := AdGuardQuery{Time: adGuardBase(), Client: "192.0.2.10", ClientInfo: AdGuardClient{Name: "tablet"},
+		Question: AdGuardQuestion{Name: "named.example", Type: "A"}}
+	failure := errors.New("synthetic read failure")
+	id, err := adGuardStoredEventID(query, stableAdGuardEventID(query), func(string) (bool, error) { return false, failure })
+	if !errors.Is(err, failure) || id != "" {
+		t.Fatalf("failed lookup = %q, %v; want the read error", id, err)
+	}
 }
 
 // The last allowed attempt can fail after everything reachable was already stored.

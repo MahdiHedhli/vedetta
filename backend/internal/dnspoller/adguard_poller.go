@@ -306,12 +306,11 @@ func (p *AdGuardPoller) ingest(queries []AdGuardQuery) (inserted, duplicates, fi
 		if event == nil {
 			continue
 		}
-		// Earlier builds stored the ID of the row exactly as received. Reuse it when
-		// it is present so that upgrading Core does not add a second copy.
-		if received := adGuardEventID(query); received != event.EventID {
-			if stored, lookupErr := p.db.ProcessedEventExists(context.Background(), received); lookupErr == nil && stored {
-				event.EventID = received
-			}
+		event.EventID, err = adGuardStoredEventID(query, event.EventID, func(id string) (bool, error) {
+			return p.db.ProcessedEventExists(context.Background(), id)
+		})
+		if err != nil {
+			return 0, 0, 0, err
 		}
 		events = append(events, *event)
 	}
@@ -575,15 +574,45 @@ func (p *AdGuardPoller) adguardQueryToEvent(q AdGuardQuery) *models.Event {
 //     the first entry of rules, so upgrading it changes rows retained in its log.
 func stableAdGuardEventID(q AdGuardQuery) string {
 	q.ClientInfo = AdGuardClient{}
+	return adGuardEventID(q.withDeprecatedRule())
+}
+
+// withDeprecatedRule fills rule and filterId from rules the way 0.107 does.
+func (q AdGuardQuery) withDeprecatedRule() AdGuardQuery {
 	if q.Rule == "" && q.FilterID == 0 && len(q.Rules) > 0 && q.Rules[0].Text != "" {
 		q.Rule, q.FilterID = q.Rules[0].Text, int(q.Rules[0].FilterListID)
 	}
-	return adGuardEventID(q)
+	return q
+}
+
+// adGuardStoredEventID returns the ID an earlier build stored the row under, or
+// stable when there is none, so that upgrading Core does not add a second copy.
+// Earlier builds used the ID of the row as they received it: with the client's name,
+// and with the rule and filterId that AdGuard Home 0.107 sent. When AdGuard Home was
+// upgraded at the same time, those two have to be filled in again to find it. A row
+// whose client was renamed in between cannot be recognised.
+func adGuardStoredEventID(q AdGuardQuery, stable string, stored func(string) (bool, error)) (string, error) {
+	checked := stable
+	for _, id := range [...]string{adGuardEventID(q), adGuardEventID(q.withDeprecatedRule())} {
+		if id == stable || id == checked {
+			continue
+		}
+		found, err := stored(id)
+		if err != nil {
+			return "", err
+		}
+		if found {
+			return id, nil
+		}
+		checked = id
+	}
+	return stable, nil
 }
 
 // newAdGuardAnswerRecord bounds one answer and reports whether anything was cut.
-// The value is AdGuard's presentation text for the record type. TXT content can
-// hold tokens and personal data, so only its size is kept, as on the sensor.
+// The value is AdGuard's presentation text for the record type. For TXT the record
+// holds only the size, the same shape as a sensor record; dns_answers in the same
+// event still holds the text.
 func newAdGuardAnswerRecord(answer AdGuardAnswer) (adGuardAnswerRecord, bool) {
 	kind, kindCut := boundedPrintable(strings.ToUpper(strings.TrimSpace(answer.Type)), adGuardMaxTypeBytes)
 	if kind == "" {
