@@ -36,9 +36,18 @@ Public-beta hardening. Highlights in flight:
   health; oversized events are rejected individually, and an oversized request gets
   a 413 instead of an "invalid JSON" error.
 - Wildcard domain rules in the whitelist, such as `*.x.example`, now match the names
-  below that domain. They never matched before, the built-in rules included, so
-  behavioral DNS detections for names under a built-in rule are now skipped. Threat
-  intelligence matches are still reported.
+  below that domain, though not the domain itself. They never matched in Core before.
+  - You will see fewer behavioral DNS findings (generated names, tunneling, beaconing,
+    rebinding, resolver bypass) for names under an enabled rule, whether built in or
+    your own. Their events are tagged `whitelisted`. Threat intelligence matches are
+    still reported.
+  - Check your own wildcard rules: one that covers more than you meant had no effect
+    until now.
+  - The built-in rules for `*.amazonaws.com`, `*.akamaiedge.net` and
+    `*.googleapis.com` are switched off, because shared hosting suffixes don't identify
+    an owner. Detection for these names stays as it was, but the Threats page no longer
+    hides their events as whitelisted. Rules that you added or edited are not touched,
+    and you can switch these on again under Whitelist Rules.
 - `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `PRIVACY.md`, and issue templates.
 
 <!-- Add a dated version section here when the first beta tag is cut, e.g.:
