@@ -257,6 +257,63 @@ func TestSensorDNSDetectsRebindingBehindAlias(t *testing.T) {
 	}
 }
 
+// A row that was folded into another shares its fate. Counting it as merged when the
+// event was not stored would count it again for every retry.
+func TestMergedRowsShareTheOutcomeOfTheirEvent(t *testing.T) {
+	srv, db := setupFileServer(t)
+	router := NewRouter(srv)
+	token := registerTestSensor(t, router, "sensor-merged")
+	if _, err := db.Exec(`CREATE TRIGGER refuse_event BEFORE INSERT ON events
+		WHEN NEW.domain = 'broken.example' BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+	var rows []map[string]any
+	for _, domain := range []string{"stored.example", "broken.example"} {
+		rows = append(rows,
+			dnsRow(domain, map[string]any{"observation_id": domain + "-q", "direction": "query"}),
+			dnsRow(domain, map[string]any{"observation_id": domain + "-r", "direction": "response", "answers": []string{"198.51.100.10"}}))
+	}
+	// Refused only by the processor, after it was merged.
+	refused := strings.Repeat("\u0250", 32)
+	rows = append(rows,
+		dnsRow("refused.example", map[string]any{"query_type": refused, "direction": "query"}),
+		dnsRow("refused.example", map[string]any{"query_type": refused, "direction": "response"}))
+
+	w := postSensorDNS(t, router, token, "sensor-merged", rows)
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want a retryable 500: %s", w.Code, w.Body.String())
+	}
+	body := decodeBody(t, w)
+	wantFields(t, body, map[string]int{"received": 6, "inserted": 1, "merged": 1, "failed": 2, "rejected": 2, "duplicates": 0})
+	wantReasons(t, body, map[string]int{"field_too_long": 2})
+
+	if _, err := db.Exec(`DROP TRIGGER refuse_event`); err != nil {
+		t.Fatal(err)
+	}
+	w = postSensorDNS(t, router, token, "sensor-merged", rows)
+	if w.Code != http.StatusOK {
+		t.Fatalf("retry = %d: %s", w.Code, w.Body.String())
+	}
+	wantFields(t, decodeBody(t, w), map[string]int{"received": 6, "inserted": 1, "merged": 2, "rejected": 2, "duplicates": 1})
+	want := counterRow{received: 12, inserted: 2, duplicate: 1, rejected: 4, merged: 3, failed: 2, lastReason: "field_too_long"}
+	if got := readCounters(t, db, "sensor:sensor-merged"); got != want {
+		t.Fatalf("counters = %+v, want %+v", got, want)
+	}
+}
+
+func TestMergedRowsFailWithoutAProcessor(t *testing.T) {
+	events := deduplicateGatewayEchoes([]models.Event{
+		{Domain: "a.example", ResolvedIP: "192.0.2.1"}, {Domain: "a.example"}, {Domain: "b.example"},
+	})
+	accounting := processing.BatchAccounting{Received: 3}
+	summary := (&Server{}).processEvents(t.Context(), events, "sensor_dns", "s")
+	accounting.AddDispositions(summary.BatchAccounting)
+	accountMerged(&accounting, events, summary.Results)
+	if accounting.Failed != 3 || accounting.Merged != 0 {
+		t.Fatalf("accounting = %+v", accounting)
+	}
+}
+
 func sensorHealth(t *testing.T, db *store.DB, sourceID string) (status, lastError string, succeeded bool) {
 	t.Helper()
 	health, err := db.ListCollectionSourceHealth(t.Context(), 0)

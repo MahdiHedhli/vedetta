@@ -23,7 +23,8 @@ pass through.
 
 1. A source delivers a batch. Core counts what it **received**.
 2. The adapter parses each record. One it cannot parse is **rejected**.
-3. Sensor DNS pairs a query with its response. The absorbed half is **merged**.
+3. Sensor DNS pairs a query with its response. The absorbed half is **merged**,
+   unless the event fails or is rejected, and then so is that half.
 4. The processor applies limits. A record over a hard limit is **rejected**. Lists and
    `raw_log` are cut, and the event is marked truncated.
 5. The processor looks up the event ID. A known one is a **duplicate**.

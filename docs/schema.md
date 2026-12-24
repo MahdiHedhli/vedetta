@@ -217,7 +217,7 @@ poll that delivered the records.
 | `inserted_total` | Stored as new events |
 | `duplicate_total` | Already stored by an earlier delivery |
 | `rejected_total` | Refused for good; sending the record again cannot succeed |
-| `merged_total` | DNS query/response echoes folded into their partner event |
+| `merged_total` | DNS query/response echoes folded into their partner event. If that event failed or was refused, so did the echo, and it is counted there |
 | `failed_total` | Not processed because of a temporary problem; safe to send again |
 | `truncated_total` | Stored events that were shortened to a limit |
 | `source_dropped_total` | Records a sensor discarded before delivery |

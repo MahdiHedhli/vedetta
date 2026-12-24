@@ -9,13 +9,18 @@ Each record in a request ends in exactly one of these:
 | `inserted` | Stored as a new event | No |
 | `duplicate` | An event with this ID is already stored | No |
 | `rejected` | Refused for good, with a reason | No |
-| `merged` | Joined with its matching query or response in the same request | No |
+| `merged` | Joined with its matching query or response in the same request, which is stored as one event | No |
 | `failed` | Not stored because of an error in Core | Yes |
 
     received = inserted + duplicate + rejected + merged + failed
 
 `truncated` is a note on a record, not a disposition. A truncated record is also
 counted under one of the five.
+
+A record is merged only if the event that carries it is stored. If that event failed or
+was rejected, the joined record counts the same way, so a failed delivery and its retry
+together count one merge. When a stored pair is delivered again, the event is a duplicate
+and its other half is merged again, as before.
 
 Counts describe deliveries. A batch that is retried is received again, and the part
 that was stored the first time counts as duplicate. The AdGuard and Pi-hole pollers read a

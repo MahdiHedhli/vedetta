@@ -3,6 +3,7 @@ package api
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"log"
 	"math"
 	"slices"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/vedetta-network/vedetta/backend/internal/models"
+	"github.com/vedetta-network/vedetta/backend/internal/processing"
 )
 
 // echoWindow is the largest time difference between a query and its response.
@@ -170,6 +172,9 @@ func (tree firstUnpaired) first(from, to int) (int, bool) {
 	return lowest, lowest != noEvent
 }
 
+// echoTag marks an event that carries both halves of a lookup.
+const echoTag = "deduplicated"
+
 // mergeGatewayEcho completes kept with what only the other half carries.
 func mergeGatewayEcho(kept *models.Event, other models.Event) {
 	if kept.ResolvedIP == "" {
@@ -195,10 +200,30 @@ func mergeGatewayEcho(kept *models.Event, other models.Event) {
 			kept.Metadata = string(raw)
 		}
 	}
-	for _, tag := range kept.Tags {
-		if tag == "deduplicated" {
-			return
+	if !slices.Contains(kept.Tags, echoTag) {
+		kept.Tags = append(kept.Tags, echoTag)
+	}
+}
+
+// accountMerged gives each record that was folded into another its disposition. It
+// is merged if the event that carries it is stored, now or by an earlier delivery.
+// Otherwise it failed or was rejected with that event, and a retry may still merge it.
+// results has one entry per event, or none if no event was processed.
+func accountMerged(accounting *processing.BatchAccounting, events []models.Event, results []processing.ProcessRecordResult) {
+	var unstored []processing.ProcessRecordResult
+	for i, event := range events {
+		if !slices.Contains(event.Tags, echoTag) {
+			continue
+		}
+		result := processing.ProcessRecordResult{Err: errors.New("event was not processed")}
+		if i < len(results) {
+			result = results[i]
+		}
+		if result.Err == nil && (result.Inserted || result.Duplicate) {
+			accounting.Merged++
+		} else {
+			unstored = append(unstored, result)
 		}
 	}
-	kept.Tags = append(kept.Tags, "deduplicated")
+	accounting.AddDispositions(processing.AccountResults(unstored))
 }

@@ -2343,17 +2343,16 @@ func (s *Server) handleSensorDNS(w http.ResponseWriter, r *http.Request) {
 	// Deduplicate gateway echoes before enrichment, within the processing budget
 	ctx, cancel := context.WithTimeout(r.Context(), eventProcessingBudget)
 	defer cancel()
-	decoded := len(events)
 	events = deduplicateGatewayEchoes(events)
-	accounting.Merged = decoded - len(events)
 
 	// The authenticated sensor ID is part of the temporal identity context.
 	summary := s.processEvents(ctx, events, "sensor_dns", sensorID)
 	accounting.AddDispositions(summary.BatchAccounting)
+	accountMerged(&accounting, events, summary.Results)
 	if summary.Failed > 0 {
 		log.Printf("Sensor DNS processing failures: %d (first: %v)", summary.Failed, summary.FirstError)
 		s.markSensorError(r.Context(), sensorID, "event processing failed")
-		respond(http.StatusInternalServerError, map[string]any{"error": "processing failed", "failed": summary.Failed})
+		respond(http.StatusInternalServerError, map[string]any{"error": "processing failed", "failed": accounting.Failed})
 		return
 	}
 	acceptedCount := summary.Inserted + summary.Duplicates
