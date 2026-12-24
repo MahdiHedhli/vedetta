@@ -132,8 +132,15 @@ it cannot read.
 
 ## Signal-to-Noise Impact
 
-No new findings are introduced. Three effects are worth knowing:
+No new detector is introduced. These effects are worth knowing:
 
+- Wildcard whitelist rules never matched and now do. Names below a rule's domain skip
+  the DGA, tunnel, beacon, rebinding and resolver-bypass checks. Threat intelligence
+  still applies. This includes the built-in rules.
+- Responses that start with an alias are now checked for rebinding and resolver bypass
+  by their first address. Before, they were checked by the alias.
+- Threat intelligence is matched against all received answers and against address
+  records, so listed addresses beyond the stored ones now produce findings.
 - Rejected and truncated records become visible in health, so a misconfigured sender
   will show up there.
 - When the firewall table is full, a displaced tuple is first-seen again if it

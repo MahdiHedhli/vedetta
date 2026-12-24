@@ -119,7 +119,8 @@ had displaced another entry, the entry is put back on the detector's next call. 
 failed event therefore costs no history however often it is retried. Two limits remain:
 
 - If the displaced entry's own event arrives next and also fails, that entry's history
-  starts again.
+  starts again. Two failed events in a row can therefore cost one entry. Its state is
+  saved before the entry is put back, so closing this needs a change in `event_state.go`.
 - A failed event for an existing entry still refreshes how recently it was seen. Its
   contents are restored.
 
@@ -156,7 +157,8 @@ Answer records are stored in event metadata. Existing detectors keep using the
 
 ## SNR Tuning Plan
 
-No new source and no scoring change, so there is nothing to tune. WP5 fixtures include
+No new source and no scoring change, so there is nothing to tune. The spec lists what
+becomes quieter or louder because existing checks now see the right input. WP5 fixtures include
 benign, allowlist and suppression cases to show that existing behaviour holds.
 
 ## Failure Modes & Limits

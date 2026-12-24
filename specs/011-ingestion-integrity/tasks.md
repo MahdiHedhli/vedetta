@@ -30,6 +30,11 @@ when its verification has been run on the branch that holds the work.
       Verify: empty body, repeated report, new epoch, lower value, body over 4 KiB
 - [x] T1.6 — Show counters in detection health.
       Verify: API test, and documentation in `docs/schema.md`
+- [x] T1.7 — Look up received answers and address records, not only the stored answers.
+      Verify: `TestAnswersBeyondTheStoredOnesAreMatched`
+- [x] T1.8 — Make wildcard whitelist rules match, without a regular expression per event.
+      Files: `backend/internal/store/whitelist.go`
+      Verify: `TestDomainPatternMatching`, `TestWildcardWhitelistRulesMatchSubdomains`
 
 ## WP2: Detector state bounds (FR-7 to FR-9, NFR-1, NFR-2)
 
@@ -52,6 +57,8 @@ when its verification has been run on the branch that holds the work.
       Verify: `rebinding_test.go`, `bypass_test.go`
 - [x] T2.6 — Measure memory and cost per call, and set the caps from the result.
       Verify: `BenchmarkDetectorStateMemory` and the three per-call benchmarks
+- [x] T2.8 — Keep late events from hiding a running beacon.
+      Verify: `TestBeaconSurvivesLateSamples`
 - [ ] T2.7 — Show evictions in collection health.
       Files: `backend/internal/dnsintel/enricher.go`, `backend/internal/api/router.go`
       Note: waits for the open branch that also changes `enricher.go`
