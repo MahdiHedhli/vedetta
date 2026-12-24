@@ -245,10 +245,11 @@ One record over a limit never affects the rest of its batch.
 | DNS answer records | 16, with 255 bytes of data each | shortened |
 | Tags | 32 of 64 bytes | shortened |
 | `raw_log` | 8 KiB | shortened |
-| Metadata, after shortening | 64 KiB | rejected, `metadata_too_large` |
+| Metadata, as encoded JSON | 64 KiB | DNS answer records, answers and `raw_log` are shortened further, in that order; rejected as `metadata_too_large` if the rest is still over |
 
 A shortened event names the affected fields in
-`metadata._vedetta.source.truncated_fields`. The other reject reasons are
+`metadata._vedetta.source.truncated_fields`, and one whose DNS answers were cut also
+has `metadata.dns_answers_truncated`. The other reject reasons are
 `missing_client`, `missing_domain`, `unsupported_event_type`,
 `missing_event_identity`, `malformed_record`, and `request_too_large`.
 

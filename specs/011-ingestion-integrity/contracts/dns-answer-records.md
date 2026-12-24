@@ -21,7 +21,7 @@ list is still sent, and detectors keep using it.
 | `type` | Standard record type name, or `TYPE<n>` |
 | `ttl` | Seconds, as received |
 | `data` | Record data as text, at most 255 bytes |
-| `answers_truncated` | Records were left out or their data was cut |
+| `answers_truncated` | Records were left out or their data was cut, by the sensor or by Core |
 
 At most 16 records are sent per query.
 

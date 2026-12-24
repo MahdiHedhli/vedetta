@@ -328,6 +328,42 @@ func TestSensorDNSAnswerRecordsAreBoundedMetadata(t *testing.T) {
 	}
 }
 
+// Every field is within its limit, but control characters make the encoded metadata
+// larger than its own. The event, and the query merged into it, must be stored.
+func TestSensorDNSStoresResponseWithLargeEncoding(t *testing.T) {
+	for name, char := range map[string]string{"control characters": "\x01", "markup": "<"} {
+		t.Run(name, func(t *testing.T) {
+			srv, db := setupFileServer(t)
+			router := NewRouter(srv)
+			token := registerTestSensor(t, router, "sensor-encoding")
+			text := strings.Repeat(char, 255)
+			w := postSensorDNS(t, router, token, "sensor-encoding", []map[string]any{
+				dnsRow("large.example", map[string]any{"query_type": "TXT", "direction": "query", "process": "kept-from-query"}),
+				dnsRow("large.example", map[string]any{
+					"query_type": "TXT", "direction": "response", "answers": slices.Repeat([]string{text}, 32),
+					"answer_records": slices.Repeat([]map[string]any{{"type": "TXT", "ttl": 60, "data": text}}, 16),
+				}),
+			})
+			wantFields(t, decodeBody(t, w), map[string]int{"received": 2, "inserted": 1, "merged": 1, "rejected": 0})
+			result, err := db.QueryEvents(store.EventQueryParams{Domain: "large.example"})
+			if err != nil || result.Total != 1 {
+				t.Fatalf("total=%d err=%v", result.Total, err)
+			}
+			var metadata struct {
+				Answers   []string `json:"dns_answers"`
+				Process   string   `json:"process"`
+				Truncated bool     `json:"dns_answers_truncated"`
+			}
+			if err := json.Unmarshal([]byte(result.Events[0].Metadata), &metadata); err != nil {
+				t.Fatal(err)
+			}
+			if len(metadata.Answers) != 32 || metadata.Answers[0] != text || metadata.Process != "kept-from-query" || metadata.Truncated != (char != "<") {
+				t.Fatalf("answers=%d process=%q truncated=%v", len(metadata.Answers), metadata.Process, metadata.Truncated)
+			}
+		})
+	}
+}
+
 func TestIngestOverLimitReturns413(t *testing.T) {
 	srv, db := setupFileServer(t)
 	router := NewRouter(srv)

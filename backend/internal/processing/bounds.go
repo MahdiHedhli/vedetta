@@ -2,6 +2,7 @@ package processing
 
 import (
 	"maps"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -11,7 +12,8 @@ import (
 // Per-event limits, in bytes unless they count items. A value that identifies or
 // classifies an event is rejected over its limit, because a shortened one would
 // be a different value. Lists and raw log text are shortened instead: the event
-// is still useful without the rest.
+// is still useful without the rest. They are shortened further when their encoding
+// takes the metadata over its own limit.
 const (
 	// MaxDomainBytes applies to the text received. A name has at most 253 bytes on
 	// the wire, but one that is not UTF-8 arrives as U+FFFD (3 bytes) or as a "\DDD"
@@ -50,23 +52,27 @@ func BoundEvent(event *models.Event) BoundResult {
 		event.ResolvedIP = value
 		truncated = append(truncated, "resolved_ip")
 	}
+	// Core discards these caller-supplied verdicts but keeps them as source audit
+	// material, so they count toward the same allowance as the metadata.
+	budget := MaxEventMetadataBytes - (len(event.ThreatDesc) + len(event.DeviceVendor) + len(event.MatchedIndicator) +
+		len(event.MatchType) + len(event.AckReason) + len(event.DeviceID) + len(event.IdentityReason) +
+		len(event.IdentityEvidence) + len(event.Origin) + len(event.SensorID) + len(event.Disposition) +
+		len(event.SuppressionRuleID) + len(event.Outcome))
+	if budget < 0 {
+		return BoundResult{RejectReason: RejectMetadataTooLarge}
+	}
 	if strings.TrimSpace(event.Metadata) != "" {
 		metadata := decodeObject(event.Metadata)
 		if process, ok := metadata["process"].(string); ok && len(process) > MaxProcessBytes {
 			return BoundResult{RejectReason: RejectFieldTooLong}
 		}
-		if fields := boundMetadata(metadata); len(fields) > 0 {
-			event.Metadata = marshalStableObject(metadata)
+		fields := boundMetadata(metadata)
+		if len(fields) > 0 || len(event.Metadata) > budget {
+			event.Metadata, fields = fitMetadata(metadata, fields, budget)
 			truncated = append(truncated, fields...)
 		}
 	}
-	// Core discards these caller-supplied verdicts but keeps them as source audit
-	// material, so they count toward the same allowance.
-	size := len(event.Metadata) + len(event.ThreatDesc) + len(event.DeviceVendor) + len(event.MatchedIndicator) +
-		len(event.MatchType) + len(event.AckReason) + len(event.DeviceID) + len(event.IdentityReason) +
-		len(event.IdentityEvidence) + len(event.Origin) + len(event.SensorID) + len(event.Disposition) +
-		len(event.SuppressionRuleID) + len(event.Outcome)
-	if size > MaxEventMetadataBytes {
+	if len(event.Metadata) > budget {
 		return BoundResult{RejectReason: RejectMetadataTooLarge}
 	}
 	return BoundResult{Truncated: truncated}
@@ -114,7 +120,64 @@ func applyIngressBounds(event *models.Event, envelope *IngressEnvelope, result *
 	return true
 }
 
-// boundMetadata shortens known list and log fields in place and names them.
+// answersCutKey marks stored answers as incomplete, whoever shortened them.
+const answersCutKey = "dns_answers_truncated"
+
+// fitMetadata encodes metadata and, while that is over budget, shortens the fields
+// that are lists or log text, the least needed first. It adds their names to
+// truncated. The result is still over budget when the rest alone is too large.
+func fitMetadata(metadata map[string]any, truncated []string, budget int) (string, []string) {
+	encoded := marshalStableObject(metadata)
+	for _, key := range []string{"dns_answer_records", "dns_original_answers", "dns_answers", "raw_log"} {
+		if len(encoded) <= budget {
+			break
+		}
+		value, present := metadata[key]
+		if !present {
+			continue
+		}
+		excess := len(encoded) - budget
+		if key == "dns_answer_records" || key == "dns_answers" {
+			metadata[answersCutKey] = true
+			excess += len(`,"` + answersCutKey + `":true`)
+		}
+		if value = shortenBy(value, excess); value != nil {
+			metadata[key] = value
+		} else {
+			delete(metadata, key)
+		}
+		truncated = appendUniqueString(truncated, key)
+		encoded = marshalStableObject(metadata)
+	}
+	return encoded, truncated
+}
+
+// shortenBy removes at least excess bytes from the encoding of a list or a string,
+// taken from its end. It returns nil when nothing would be left.
+func shortenBy(value any, excess int) any {
+	switch value := value.(type) {
+	case []any:
+		kept := len(value)
+		for excess > 0 && kept > 0 {
+			kept--
+			excess -= encodedSize(value[kept]) + 1
+		}
+		if kept > 0 {
+			return value[:kept]
+		}
+	case string:
+		target := encodedSize(value) - excess
+		for value != "" && encodedSize(value) > target {
+			value, _ = truncateUTF8(value, len(value)/2)
+		}
+		if value != "" {
+			return value
+		}
+	}
+	return nil
+}
+
+// boundMetadata shortens known list and log fields and names them.
 func boundMetadata(metadata map[string]any) []string {
 	var truncated []string
 	for _, key := range []string{"dns_answers", "dns_original_answers"} {
@@ -140,6 +203,9 @@ func boundMetadata(metadata map[string]any) []string {
 		if cut {
 			truncated = append(truncated, "dns_answer_records")
 		}
+	}
+	if slices.Contains(truncated, "dns_answers") || slices.Contains(truncated, "dns_answer_records") {
+		metadata[answersCutKey] = true
 	}
 	if boundStringKey(metadata, "raw_log", MaxRawLogBytes) {
 		truncated = append(truncated, "raw_log")

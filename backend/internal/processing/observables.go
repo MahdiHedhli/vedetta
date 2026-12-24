@@ -1,6 +1,7 @@
 package processing
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -236,11 +237,29 @@ func cloneObject(value map[string]any) map[string]any {
 func marshalStableObject(object map[string]any) string {
 	// encoding/json sorts string map keys, making metadata deterministic for
 	// tests and forensic comparisons.
-	b, err := json.Marshal(object)
+	b, err := encodeJSON(object)
 	if err != nil {
 		return fmt.Sprintf(`{"metadata_error":%q}`, err.Error())
 	}
 	return string(b)
+}
+
+// encodeJSON leaves "<", ">" and "&" as they are. Metadata is stored as JSON, not
+// embedded in HTML, and escaping them would count each as six bytes.
+func encodeJSON(value any) ([]byte, error) {
+	var buffer bytes.Buffer
+	encoder := json.NewEncoder(&buffer)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(value); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(buffer.Bytes(), []byte("\n")), nil
+}
+
+// encodedSize is the length of value in JSON.
+func encodedSize(value any) int {
+	b, _ := encodeJSON(value)
+	return len(b)
 }
 
 func sortedObservableCopy(values []models.Observable) []models.Observable {
