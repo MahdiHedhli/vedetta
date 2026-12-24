@@ -316,6 +316,7 @@ const registrationRefusalHint = "Core does not say which reason applies. " +
 	"To enroll a new sensor, present an unexpired enrollment code from an admin, or an admin token. " +
 	"To re-enroll a sensor Core already knows (lost or revoked token, or removed), present a reset code an admin minted for that sensor_id, or an admin token; a new-sensor code does not work. " +
 	"An enrolled sensor must present its current sensor token. " +
+	"A stored sensor token that Core no longer accepts is refused even alongside a valid code; re-enroll with --reset. " +
 	"Before setup is finished, present the setup code printed in Core's logs. " +
 	"Two devices with the same hostname, OS and architecture share one sensor_id: give one a different hostname."
 

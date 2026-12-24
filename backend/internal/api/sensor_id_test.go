@@ -114,7 +114,9 @@ func TestRegisterTrimsAndRejectsNonCanonicalSensorID(t *testing.T) {
 		if w.Code != http.StatusBadRequest {
 			t.Fatalf("non-canonical sensor_id = %d, want 400: %s", w.Code, w.Body.String())
 		}
-		if got := strings.TrimSpace(w.Body.String()); got != `{"code":"invalid_sensor_id","error":"invalid sensor_id"}` {
+		// The body is constant: it names the rule and the remedy, never the id.
+		const hint = "Rename the host. A sensor_id is built from the hostname; it must not contain whitespace or control characters and can be at most 255 bytes long."
+		if got := strings.TrimSpace(w.Body.String()); got != `{"code":"invalid_sensor_id","error":"invalid sensor_id","hint":"`+hint+`"}` {
 			t.Fatalf("non-canonical sensor_id body = %s", got)
 		}
 	}
@@ -260,5 +262,35 @@ func TestRedemptionMemoryTrimsSensorID(t *testing.T) {
 	s.RecordRedemption("OTHER", "  ", "raw", "token-id")
 	if _, _, ok := s.LookupRedemption("OTHER", " "); ok {
 		t.Fatal("a blank sensor_id must not be remembered")
+	}
+}
+
+// A row stored with surrounding whitespace cannot be reached by registration any
+// more. The documented way to retire it must work even when it is the primary.
+func TestPrimaryRowWithSurroundingWhitespaceCanBeRetired(t *testing.T) {
+	srv, db := setupTestServer(t)
+	router := NewRouter(srv)
+	admin := createTestToken(t, db, auth.ScopeAdmin, "")
+	if err := db.RegisterSensor(models.Sensor{SensorID: "sensor-a ", Hostname: "sensor-a", OS: "linux", Arch: "amd64"}); err != nil {
+		t.Fatalf("insert old row: %v", err)
+	}
+	if w := registerCall(t, router, registerRequest{sensorID: "sensor-a", code: mintEnrollmentCode(t, router, admin)}); w.Code != http.StatusOK {
+		t.Fatalf("enroll the new row = %d: %s", w.Code, w.Body.String())
+	}
+	call := func(method, path, body string, want int) {
+		t.Helper()
+		req := httptest.NewRequest(method, "/api/v1/sensor/"+path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+admin)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Fatalf("%s %s = %d, want %d: %s", method, path, w.Code, want, w.Body.String())
+		}
+	}
+	call(http.MethodPost, "sensor-a/replace-primary", `{"old_primary_id":"sensor-a "}`, http.StatusBadRequest)
+	call(http.MethodPut, "sensor-a/primary", "", http.StatusOK)
+	call(http.MethodDelete, "sensor-a%20", "", http.StatusOK)
+	if primary, err := db.GetPrimarySensor(); err != nil || primary == nil || primary.SensorID != "sensor-a" {
+		t.Fatalf("primary = %+v (err %v), want sensor-a", primary, err)
 	}
 }

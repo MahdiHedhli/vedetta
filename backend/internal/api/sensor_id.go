@@ -35,10 +35,16 @@ func normalizeSensorID(raw string) (id string, canonical bool) {
 	return id, true
 }
 
+// invalidSensorIDHint is constant, like the rest of the answer: it may not depend on
+// the id or on what is stored.
+const invalidSensorIDHint = "Rename the host. A sensor_id is built from the hostname; " +
+	"it must not contain whitespace or control characters and can be at most 255 bytes long."
+
 func writeInvalidSensorID(w http.ResponseWriter) {
 	writeJSON(w, http.StatusBadRequest, map[string]any{
 		"error": "invalid sensor_id",
 		"code":  "invalid_sensor_id",
+		"hint":  invalidSensorIDHint,
 	})
 }
 

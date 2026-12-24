@@ -108,6 +108,7 @@ func TestRegister401BodyIsUniform(t *testing.T) {
 		check(t, "unknown id, another sensor's reset code", register(registerRequest{sensorID: "sensor-new", code: bound}))
 		check(t, "existing id, invalid bearer", register(registerRequest{sensorID: "sensor-known", bearer: "not-a-token"}))
 		check(t, "unknown id, invalid bearer", register(registerRequest{sensorID: "sensor-new", bearer: "not-a-token"}))
+		check(t, "unknown id, valid code with an invalid bearer", register(registerRequest{sensorID: "sensor-new", code: generic, bearer: "not-a-token"}))
 	})
 
 	if want.status != http.StatusUnauthorized || want.contentLength != fmt.Sprint(len(want.body)) {
@@ -125,6 +126,11 @@ func TestRegister401BodyIsUniform(t *testing.T) {
 		if !strings.Contains(body["hint"], remedy) {
 			t.Errorf("hint does not mention %q: %s", remedy, body["hint"])
 		}
+	}
+	// A valid code does not help while a dead stored token is sent with it, and
+	// nothing else in the reply says so.
+	if !strings.Contains(body["hint"], "A stored sensor token that Core no longer accepts is refused even alongside a valid code; re-enroll with --reset.") {
+		t.Errorf("hint does not explain a stale stored token: %s", body["hint"])
 	}
 	if strings.Contains(want.body, "sensor-known") || strings.Contains(want.body, "sensor-new") {
 		t.Errorf("refusal echoes the requested id: %s", want.body)
