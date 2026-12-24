@@ -300,7 +300,7 @@ first 1,024 different answers received, so a finding can name one that is not st
 | `POST` | `/api/v1/device-merges/{action_id}/split` | Admin undo an audited merge |
 | `GET` | `/api/v1/status` | Service health and version |
 | `POST` | `/api/v1/ingest` | Internal: receive normalized collector events; records need a timestamp or upstream ID and Core owns/namespaces stored event keys |
-| `POST` | `/api/v1/sensor/dns` | Receive DNS queries from sensor passive capture |
+| `POST` | `/api/v1/sensor/dns` | Receive DNS queries from sensor passive capture; a query needs a timestamp or an observation ID |
 | `POST` | `/api/v1/sensor/heartbeat` | Record sensor liveness and, optionally, the sensor's own drop counters |
 
 ### Delivery Responses

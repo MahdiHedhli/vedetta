@@ -314,6 +314,40 @@ func TestMergedRowsFailWithoutAProcessor(t *testing.T) {
 	}
 }
 
+// Without a time, a row is stored under the time Core received it. That needs an
+// observation ID: without one, a retry and a second identical query look the same.
+func TestSensorDNSWithoutTimestamp(t *testing.T) {
+	srv, db := setupFileServer(t)
+	router := NewRouter(srv)
+	token := registerTestSensor(t, router, "sensor-untimed")
+	untimed := func(domain string, extra map[string]any) map[string]any {
+		row := dnsRow(domain, extra)
+		delete(row, "timestamp")
+		return row
+	}
+	rows := []map[string]any{
+		untimed("untimed.example", map[string]any{"observation_id": "obs-1"}),
+		untimed("untimed.example", map[string]any{"observation_id": "obs-2", "timestamp": 0}),
+		untimed("unidentified.example", nil),
+		untimed("unidentified.example", map[string]any{"observation_id": "  "}),
+	}
+	before := time.Now().UTC().Add(-time.Second)
+	w := postSensorDNS(t, router, token, "sensor-untimed", rows)
+	wantFields(t, decodeBody(t, w), map[string]int{"received": 4, "inserted": 2, "rejected": 2})
+	wantReasons(t, decodeBody(t, w), map[string]int{"missing_event_identity": 2})
+	result, err := db.QueryEvents(store.EventQueryParams{})
+	if err != nil || result.Total != 2 {
+		t.Fatalf("total=%d err=%v", result.Total, err)
+	}
+	for _, event := range result.Events {
+		if event.Timestamp.Before(before) || event.Timestamp.After(time.Now().Add(time.Second)) {
+			t.Errorf("stored at %s, want the time of receipt", event.Timestamp)
+		}
+	}
+	w = postSensorDNS(t, router, token, "sensor-untimed", rows)
+	wantFields(t, decodeBody(t, w), map[string]int{"inserted": 0, "duplicates": 2, "rejected": 2})
+}
+
 func sensorHealth(t *testing.T, db *store.DB, sourceID string) (status, lastError string, succeeded bool) {
 	t.Helper()
 	health, err := db.ListCollectionSourceHealth(t.Context(), 0)

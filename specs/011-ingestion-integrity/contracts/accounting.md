@@ -36,7 +36,7 @@ short overlap again on each poll. Records in it count again, as duplicate or rej
 | `missing_client` | DNS record without a client address |
 | `missing_domain` | DNS record without a domain |
 | `unsupported_event_type` | Event type that Core does not accept |
-| `missing_event_identity` | Collector record with neither timestamp nor upstream ID |
+| `missing_event_identity` | Record with neither a timestamp nor an upstream ID, which for sensor DNS is the observation ID. With an ID alone it is stored under the time of receipt |
 | `malformed_record` | Record that cannot be decoded |
 | `request_too_large` | Request body over the endpoint's limit |
 

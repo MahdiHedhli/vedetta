@@ -2237,6 +2237,14 @@ func (s *Server) handleSensorDNS(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
+		observationID := strings.TrimSpace(q.ObservationID)
+		// As on /ingest, a row with neither a time nor an ID has no replay boundary:
+		// every later occurrence would count as a retry of the first.
+		if q.Timestamp == 0 && observationID == "" {
+			accounting.Reject(processing.RejectMissingEventIdentity, 1)
+			continue
+		}
+
 		// Timestamp: support millis (preferred for precision) or legacy seconds
 		var upstreamTimestamp time.Time
 		if q.Timestamp > 1_000_000_000_000 { // millis
@@ -2246,7 +2254,12 @@ func (s *Server) handleSensorDNS(w http.ResponseWriter, r *http.Request) {
 		}
 		// GHSA-9m7g: same clamp as the generic /ingest path — a sensor must not be
 		// able to plant a far-future cursor via a forged/skewed DNS query timestamp.
-		ts := clampFutureTimestamp(upstreamTimestamp, time.Now().UTC())
+		now := time.Now().UTC()
+		ts := clampFutureTimestamp(upstreamTimestamp, now)
+		if q.Timestamp == 0 {
+			// Receipt time, which stays out of the event ID so that a retry matches.
+			ts = now
+		}
 
 		event := models.Event{
 			Timestamp: ts,
@@ -2279,7 +2292,6 @@ func (s *Server) handleSensorDNS(w http.ResponseWriter, r *http.Request) {
 			direction = ""
 		}
 		responseCode := strings.TrimSpace(q.RCode)
-		observationID := strings.TrimSpace(q.ObservationID)
 		event.EventID = deterministicSensorDNSObservationEventID(sensorID, upstreamTimestamp, event, q.Answers, q.Process, direction, responseCode, observationID)
 
 		// Store wire semantics and answers in metadata for actionability and robust
