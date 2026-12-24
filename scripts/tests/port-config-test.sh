@@ -356,6 +356,41 @@ assert_true "upgrade rejects tracked-ignore build inputs" grep -Fq \
 assert_true "upgrade checks empty ignored build directories" grep -Fq \
   -- '--directory -- backend frontend collector telemetry siem/migrations' "${REPO_ROOT}/scripts/upgrade.sh"
 
+# The upgrader must find the backend's data mount in whichever key order the installed
+# Compose prints. A `ports:` entry after `volumes:` also has a `target:` key.
+eval "$(sed -n '/^backend_mounts_data_volume() {$/,/^}$/p' "${REPO_ROOT}/scripts/upgrade.sh")"
+volume_guard_case() {
+  local expected="$1" label="$2" backend_keys="$3" rc=0
+  # shellcheck disable=SC2034 # read by backend_mounts_data_volume
+  local VOL_DATA="lab_vedetta-data"
+  docker() {
+    printf '%s\n' 'name: lab' 'services:' '  backend:' "$backend_keys" \
+      '  telemetry:' '    volumes:' '      - type: volume' \
+      '        source: vedetta-data' '        target: /data' \
+      'networks:' '  vedetta:' '    name: lab_vedetta' \
+      'volumes:' '  vedetta-data:' '    name: lab_vedetta-data'
+  }
+  backend_mounts_data_volume || rc=$?
+  unset -f docker
+  assert_eq "$expected" "$rc" "$label"
+}
+GUARD_PORTS='    ports:
+      - mode: ingress
+        target: 8080
+        published: "8080"'
+GUARD_MOUNT='    volumes:
+      - type: volume
+        source: vedetta-data
+        target: /data
+        volume: {}'
+volume_guard_case 0 "upgrade finds the data mount with ports listed first" "${GUARD_PORTS}
+${GUARD_MOUNT}"
+volume_guard_case 0 "upgrade finds the data mount with ports listed last" "${GUARD_MOUNT}
+${GUARD_PORTS}"
+volume_guard_case 1 "upgrade rejects a data volume mounted elsewhere" "${GUARD_MOUNT%/data*}/old
+${GUARD_PORTS}"
+volume_guard_case 1 "upgrade ignores another service's data mount" "${GUARD_PORTS}"
+
 run_upgrade_guard_case() {
   local name="$1" ignore_rule="$2" setup_kind="$3"
   local work="${TMP_DIR}/upgrade-guard-${name}" bin="${TMP_DIR}/upgrade-guard-${name}-bin"
