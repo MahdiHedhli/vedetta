@@ -21,9 +21,15 @@ list is still sent, and detectors keep using it.
 | `type` | Standard record type name, or `TYPE<n>` |
 | `ttl` | Seconds, as received |
 | `data` | Record data as text, at most 255 bytes |
-| `answers_truncated` | Records were left out or their data was cut, by the sensor or by Core |
+| `answers_truncated` | A size limit cut something, see below |
 
 At most 16 records are sent per query.
+
+`answers_truncated` means that a size limit cut something: a list ended early, a name
+was too long to send, or the data of a record was shortened. The sensor, the AdGuard
+poller and Core each set it for their own limits. It does not say that the lists are
+complete otherwise. A record type that is not reported, a malformed record, or an
+unrelated record of the additional section leaves it unset.
 
 ## Storage
 

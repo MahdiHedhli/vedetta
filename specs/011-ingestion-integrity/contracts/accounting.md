@@ -36,7 +36,7 @@ short overlap again on each poll. Records in it count again, as duplicate or rej
 | `missing_client` | DNS record without a client address |
 | `missing_domain` | DNS record without a domain |
 | `unsupported_event_type` | Event type that Core does not accept |
-| `missing_event_identity` | Record with neither a timestamp nor an upstream ID, which for sensor DNS is the observation ID. With an ID alone it is stored under the time of receipt |
+| `missing_event_identity` | Record with neither a timestamp nor an upstream ID. For a sensor DNS row the ID is `observation_id`. With an ID alone, a row is stored under the time of receipt |
 | `malformed_record` | Record that cannot be decoded |
 | `request_too_large` | Request body over the endpoint's limit |
 
@@ -44,11 +44,12 @@ short overlap again on each poll. Records in it count again, as duplicate or rej
 
 | Field | Limit | Over the limit |
 | --- | --- | --- |
-| Domain | 1,024 bytes of text, without a trailing dot | Reject |
+| Domain | 1,024 bytes of received text, without a trailing dot | Reject |
 | Short single values | 64 bytes | Reject |
 | Process name | 256 bytes | Reject |
-| Metadata | 64 KiB as encoded JSON | Truncate further, then reject |
+| Metadata | 64 KiB as encoded JSON | Shorten the lists and `raw_log` further. Reject only if that is not enough |
 | DNS answers | 32 entries of 255 bytes | Truncate and record the field |
+| DNS answer records | 16 entries, 255 bytes of data and 64 of type | Truncate and record the field |
 | Tags | 32 entries of 64 bytes | Truncate and record the field |
 | `raw_log` | 8 KiB | Truncate and record the field |
 
@@ -64,7 +65,8 @@ is too large, Core removes entries from the end of `dns_answer_records`, then
 It rejects the event only if the remaining metadata is too large by itself.
 
 Whenever Core shortens `dns_answers` or `dns_answer_records` it also sets
-`dns_answers_truncated`, the flag that a sensor sends for the same reason.
+`dns_answers_truncated`, the flag that a [sensor sends](dns-answer-records.md) for the
+same reason.
 
 Limits on stored answers do not limit detection. When Core shortens the answers or
 records of an event, it looks up the first 1,024 different values it received in threat
