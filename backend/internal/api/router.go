@@ -1303,8 +1303,8 @@ func (s *Server) handleSensorRegister(w http.ResponseWriter, r *http.Request) {
 	// Self-registration may ask, but the request is dropped here, before any store
 	// call. The store still promotes the first sensor and repairs a fleet that has no
 	// primary.
-	primaryIgnored := body.IsPrimary && !isAdmin
-	if primaryIgnored {
+	primaryDropped := body.IsPrimary && !isAdmin
+	if primaryDropped {
 		body.IsPrimary = false
 	}
 
@@ -1363,7 +1363,7 @@ func (s *Server) handleSensorRegister(w http.ResponseWriter, r *http.Request) {
 						TokenWarning:  "save this token now — it will not be displayed again",
 						DeliveryEpoch: deliveryEpoch,
 
-						PrimaryRequestIgnored: primaryIgnored,
+						PrimaryRequestIgnored: primaryDropped && !s.isPrimarySensor(body.SensorID),
 					})
 					return
 				}
@@ -1530,9 +1530,8 @@ func (s *Server) handleSensorRegister(w http.ResponseWriter, r *http.Request) {
 	}
 
 	response := sensorRegistrationResponse{
-		Status:                "registered",
-		SensorID:              body.SensorID,
-		PrimaryRequestIgnored: primaryIgnored,
+		Status:   "registered",
+		SensorID: body.SensorID,
 	}
 
 	// Mint a fresh token for a brand-new identity or an authorized reset; otherwise
@@ -1607,10 +1606,21 @@ func (s *Server) handleSensorRegister(w http.ResponseWriter, r *http.Request) {
 		deliveryEpoch = ""
 	}
 	response.DeliveryEpoch = deliveryEpoch
+	response.PrimaryRequestIgnored = primaryDropped && !s.isPrimarySensor(body.SensorID)
 
 	log.Printf("Sensor registered: %s (%s/%s) scanning %s", body.SensorID, body.OS, body.Arch, body.CIDR)
 	s.logInfo("sensor", fmt.Sprintf("Sensor registered: %s (%s/%s) scanning %s", body.SensorID, body.OS, body.Arch, body.CIDR))
 	writeJSON(w, http.StatusOK, response)
+}
+
+// isPrimarySensor reports whether sensorID is the current primary. A registration
+// has already committed when this is asked, so a failed read is only logged.
+func (s *Server) isPrimarySensor(sensorID string) bool {
+	primary, err := s.DB.GetPrimarySensor()
+	if err != nil {
+		log.Printf("Read primary sensor: %v", err)
+	}
+	return err == nil && primary != nil && primary.SensorID == sensorID
 }
 
 func (s *Server) handleSensorDevices(w http.ResponseWriter, r *http.Request) {

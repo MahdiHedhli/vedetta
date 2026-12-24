@@ -72,7 +72,8 @@ type sensorRegistrationResponse struct {
 	TokenWarning  string `json:"token_warning,omitempty"`
 	DeliveryEpoch string `json:"delivery_epoch,omitempty"`
 	// PrimaryRequestIgnored is set when a caller without an admin bearer asked for
-	// is_primary. Only an admin may choose the primary sensor.
+	// is_primary and the sensor is not primary after the registration. Only an admin
+	// may choose the primary sensor.
 	PrimaryRequestIgnored bool `json:"primary_request_ignored,omitempty"`
 }
 

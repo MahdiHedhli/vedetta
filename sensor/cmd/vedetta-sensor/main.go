@@ -157,7 +157,7 @@ func main() {
 	cidr := flag.String("cidr", "auto", "CIDR to scan (or 'auto' to detect)")
 	interval := flag.Duration("interval", 5*time.Minute, "Scan interval")
 	scanPorts := flag.Bool("ports", false, "Include top-100 port scan")
-	primary := flag.Bool("primary", false, "Register as the primary sensor")
+	primary := flag.Bool("primary", false, "Ask Core to make this the primary sensor. The first sensor becomes primary automatically; after that, current Core versions let only an admin choose it, from the dashboard.")
 	oneshot := flag.Bool("once", false, "Run a single scan and exit")
 	reset := flag.Bool("reset", false, "Reset sensor authentication. With an explicit --core, preflight and re-register before replacing the credential; a bare --reset removes the local token.")
 	dnsEnabled := flag.Bool("dns", true, "Enable passive DNS capture")

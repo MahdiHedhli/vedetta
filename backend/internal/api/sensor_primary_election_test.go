@@ -79,6 +79,40 @@ func TestSelfRegistrationCannotElectPrimary(t *testing.T) {
 	wantPrimary("zero-primary repair", "sensor-5")
 }
 
+// A caller that asks for primary and is primary afterwards was not ignored: telling
+// its operator otherwise sends them to change a setting that is already right.
+func TestPrimaryRequestIsNotReportedIgnoredWhenTheSensorIsPrimary(t *testing.T) {
+	srv, db := setupTestServer(t)
+	router := NewRouter(srv)
+	register := func(step string, in registerRequest, wantIgnored bool) string {
+		t.Helper()
+		in.primary = true
+		w := registerCall(t, router, in)
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s = %d, want 200: %s", step, w.Code, w.Body.String())
+		}
+		out := decodeRegistration(t, w)
+		if _, present := out["primary_request_ignored"]; present != wantIgnored {
+			t.Fatalf("%s: primary_request_ignored present = %v, want %v", step, present, wantIgnored)
+		}
+		token, _ := out["auth_token"].(string)
+		return token
+	}
+
+	token := register("first sensor", registerRequest{sensorID: "sensor-1", setupCode: testSetupCode}, false)
+	register("the primary itself", registerRequest{sensorID: "sensor-1", bearer: token}, false)
+	register("second sensor", registerRequest{sensorID: "sensor-2", setupCode: testSetupCode}, true)
+
+	admin := createTestToken(t, db, auth.ScopeAdmin, "")
+	if _, err := db.Exec(`UPDATE sensors SET is_primary = FALSE`); err != nil {
+		t.Fatalf("clear primary: %v", err)
+	}
+	code := mintEnrollmentCode(t, router, admin)
+	register("zero-primary repair", registerRequest{sensorID: "sensor-3", code: code}, false)
+	register("replayed code of the primary", registerRequest{sensorID: "sensor-3", code: code}, false)
+	register("no longer without a primary", registerRequest{sensorID: "sensor-1", bearer: token}, true)
+}
+
 // The replay path recovers a sensor whatever bearer it still holds: a stale token
 // must not get in the way of the token it is asking for.
 func TestCodeReplayIgnoresStaleBearer(t *testing.T) {

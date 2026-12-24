@@ -80,7 +80,8 @@ func (db *DB) SensorActive(sensorID string) (bool, error) {
 func registerSensorOn(q execQuerier, sensor models.Sensor, upsert, reactivate bool) error {
 	now := time.Now().UTC()
 
-	// Auto-promote to primary if: no sensors exist yet, or no primary is set, or flag requested
+	// Promote when there are no sensors yet, no primary is set, or the caller passed
+	// IsPrimary. The register handler passes it on only for an admin.
 	var count int
 	if err := q.QueryRow(`SELECT COUNT(*) FROM sensors WHERE removed_at IS NULL`).Scan(&count); err != nil {
 		return err
@@ -135,7 +136,7 @@ func registerSensorOn(q execQuerier, sensor models.Sensor, upsert, reactivate bo
 	// If this sensor should be primary, promote it and demote all other active
 	// sensors in one statement. The conflict-update path intentionally does not
 	// copy excluded.is_primary, so this explicit promotion is required when a
-	// reset reactivates an existing non-primary identity with --primary.
+	// reset reactivates an existing non-primary identity as the primary.
 	if makePrimary {
 		if _, err := q.Exec(`
 			UPDATE sensors
@@ -193,8 +194,8 @@ func (db *DB) RefreshSensorWithActiveToken(sensor models.Sensor, tokenID string)
 		return ErrSensorTokenInactive
 	}
 
-	// Preserve the sensor's --primary contract and repair a legacy/corrupt fleet
-	// with no active primary. The credential-checked UPDATE above is the
+	// Promote when the caller passed IsPrimary (the register handler does so only for
+	// an admin), and repair a legacy/corrupt fleet with no active primary. The credential-checked UPDATE above is the
 	// transaction's first write, so no removal or competing promotion can slip
 	// between this decision and the single-statement election.
 	promote := sensor.IsPrimary
