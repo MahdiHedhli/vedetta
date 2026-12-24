@@ -147,7 +147,7 @@ func (s *EnrollmentStore) Generate() (string, time.Time) {
 // GenerateForSensor mints a single-use RESET code bound to one existing
 // sensor_id. Only that sensor can redeem it (ConsumeReset), so possession of an
 // enrollment code can never be used to revoke/impersonate a different, guessable
-// sensor_id (beta-gate B1a).
+// sensor_id (beta-gate B1a). It replaces any earlier reset code for the sensor.
 func (s *EnrollmentStore) GenerateForSensor(sensorID string) (string, time.Time) {
 	return s.generate(strings.TrimSpace(sensorID))
 }
@@ -157,9 +157,30 @@ func (s *EnrollmentStore) generate(sensorID string) (string, time.Time) {
 	exp := s.now().Add(s.ttl)
 	s.mu.Lock()
 	s.sweepLocked()
+	s.cancelResetsLocked(sensorID)
 	s.codes[code] = codeRecord{exp: exp, sensorID: sensorID}
 	s.mu.Unlock()
 	return code, exp
+}
+
+// CancelResets drops every unspent reset code bound to sensorID. Call it once a
+// sensor has been removed: a code minted before that must not bring it back.
+func (s *EnrollmentStore) CancelResets(sensorID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.cancelResetsLocked(strings.TrimSpace(sensorID))
+}
+
+// cancelResetsLocked leaves generic codes alone. Caller holds s.mu.
+func (s *EnrollmentStore) cancelResetsLocked(sensorID string) {
+	if sensorID == "" {
+		return
+	}
+	for code, rec := range s.codes {
+		if rec.sensorID == sensorID {
+			delete(s.codes, code)
+		}
+	}
 }
 
 // ConsumeNewSensor validates and spends a code presented to enroll a BRAND-NEW

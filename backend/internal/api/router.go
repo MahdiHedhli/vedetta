@@ -2037,6 +2037,9 @@ func (s *Server) handleDeleteSensor(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if s.Enroll != nil {
+		s.Enroll.CancelResets(sensorID)
+	}
 	log.Printf("Sensor removed: %s", sensorID)
 	s.logInfo("sensor", fmt.Sprintf("Sensor removed: %s", sensorID))
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -2103,6 +2106,9 @@ func (s *Server) handleReplacePrimarySensor(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
+	if s.Enroll != nil {
+		s.Enroll.CancelResets(body.OldPrimaryID)
+	}
 	log.Printf("Primary sensor replaced: %s retired, %s promoted", body.OldPrimaryID, replacementID)
 	s.logInfo("sensor", fmt.Sprintf("Primary sensor replaced: %s retired, %s promoted", body.OldPrimaryID, replacementID))
 	writeJSON(w, http.StatusOK, map[string]any{
