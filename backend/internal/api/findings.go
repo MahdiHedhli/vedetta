@@ -282,16 +282,15 @@ func (s *Server) handleDetectionHealth(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	// Counters explain health but do not decide it. If they cannot be read, leave
-	// them out: a zero would claim that nothing was lost.
+	// Counters explain health but do not decide it. Leave them out for a source that
+	// has none, or if they cannot be read: a zero would claim that nothing was lost.
 	counters, countersErr := s.DB.ListCollectionCounters(r.Context())
 	if countersErr != nil {
 		log.Printf("Read collection counters: %v", countersErr)
 	}
 	sources := make([]detectionHealthActor, 0, len(sourceMap))
 	for id, source := range sourceMap {
-		if countersErr == nil {
-			total := counters[id]
+		if total, counted := counters[id]; counted {
 			source.Counters = &total
 		}
 		sources = append(sources, source)

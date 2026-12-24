@@ -292,7 +292,7 @@ first 1,024 different answers received, so a finding can name one that is not st
 | `GET` | `/api/v1/finding-suppressions` | List active and inactive typed finding suppression rules |
 | `DELETE` | `/api/v1/finding-suppressions/{rule_id}` | Admin deactivate a rule and restore directly matched findings to actionable disposition |
 | `GET` | `/api/v1/findings/stats` | Current actionable priority, affected asset/source, and resolution counts (`affected_devices` is the compatibility field name) |
-| `GET` | `/api/v1/health/detection` | Collection and threat-feed freshness/error state; each source carries cumulative `counters` |
+| `GET` | `/api/v1/health/detection` | Collection and threat-feed freshness/error state; a source carries cumulative `counters` once something was counted for it, and none means not measured |
 | `GET` | `/api/v1/devices` | List discovered devices |
 | `POST` | `/api/v1/devices/{id}/confirm` | Admin-confirm an identity evidence binding |
 | `POST` | `/api/v1/devices/merge` | Admin soft-merge duplicate device records |

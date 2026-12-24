@@ -642,8 +642,40 @@ func TestDetectionHealthExposesCounters(t *testing.T) {
 	if err := db.MarkCollectionSuccess(t.Context(), "collector", "push", "Collector/syslog", 0, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
-	read := createTestToken(t, db, auth.ScopeAdmin, "")
-	w := requestJSON(t, router, http.MethodGet, "/api/v1/health/detection", read, nil)
+	sources := detectionHealthCounters(t, router, db)
+	want := map[string]map[string]any{
+		"sensor:sensor-health": {
+			"received": 2.0, "inserted": 1.0, "duplicates": 0.0, "rejected": 1.0, "merged": 0.0, "failed": 0.0, "truncated": 0.0,
+			"source_dropped": 2.0, "capture_dropped": 3.0, "last_reject_reason": "domain_too_long",
+		},
+		// Nothing was counted for the collector yet, which is not the same as zero.
+		"collector": nil,
+	}
+	if len(sources) != len(want) {
+		t.Fatalf("sources = %v", sources)
+	}
+	for id, counters := range sources {
+		if (counters == nil) != (want[id] == nil) || fmt.Sprint(counters) != fmt.Sprint(want[id]) {
+			t.Errorf("%s counters = %v, want %v", id, counters, want[id])
+		}
+	}
+
+	// Counters that cannot be read must be left out, and health must still answer.
+	if _, err := db.Exec(`DROP TABLE collection_source_counters`); err != nil {
+		t.Fatal(err)
+	}
+	for id, counters := range detectionHealthCounters(t, router, db) {
+		if counters != nil {
+			t.Errorf("%s reports %v without a counters table", id, counters)
+		}
+	}
+}
+
+// detectionHealthCounters returns the counters of every source, nil where the
+// response has none.
+func detectionHealthCounters(t *testing.T, router http.Handler, db *store.DB) map[string]map[string]any {
+	t.Helper()
+	w := requestJSON(t, router, http.MethodGet, "/api/v1/health/detection", createTestToken(t, db, auth.ScopeAdmin, ""), nil)
 	if w.Code != http.StatusOK {
 		t.Fatalf("health = %d: %s", w.Code, w.Body.String())
 	}
@@ -656,24 +688,11 @@ func TestDetectionHealthExposesCounters(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]map[string]any{
-		"sensor:sensor-health": {
-			"received": 2.0, "inserted": 1.0, "duplicates": 0.0, "rejected": 1.0, "merged": 0.0, "failed": 0.0, "truncated": 0.0,
-			"source_dropped": 2.0, "capture_dropped": 3.0, "last_reject_reason": "domain_too_long",
-		},
-		"collector": {
-			"received": 0.0, "inserted": 0.0, "duplicates": 0.0, "rejected": 0.0, "merged": 0.0, "failed": 0.0, "truncated": 0.0,
-			"source_dropped": 0.0, "capture_dropped": 0.0, "last_reject_reason": "",
-		},
-	}
-	if len(body.Sources) != len(want) {
-		t.Fatalf("sources = %s", w.Body.String())
-	}
+	counters := map[string]map[string]any{}
 	for _, source := range body.Sources {
-		if fmt.Sprint(source.Counters) != fmt.Sprint(want[source.ID]) {
-			t.Errorf("%s counters = %v, want %v", source.ID, source.Counters, want[source.ID])
-		}
+		counters[source.ID] = source.Counters
 	}
+	return counters
 }
 
 // Persistence already happened when the counters are written, so a counter

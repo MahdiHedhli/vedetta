@@ -107,7 +107,7 @@ The last two groups support the [sensor health report](sensor-health.md).
 
 ## Detection health
 
-Each source in `GET /api/v1/health/detection` gains:
+A source in `GET /api/v1/health/detection` gains, once something was counted for it:
 
 ```json
 "counters": {
@@ -118,7 +118,10 @@ Each source in `GET /api/v1/health/detection` gains:
 }
 ```
 
-Totals are cumulative since the table was created.
+Totals are cumulative since the table was created. If `counters` is absent, nothing was
+measured: the source has not delivered or reported anything since then, it is not a
+counted source (firewall connectors), or Core could not read the table. A client must not
+show that as zero.
 
 ## Constitution Check
 
