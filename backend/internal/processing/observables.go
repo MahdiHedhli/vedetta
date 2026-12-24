@@ -75,7 +75,7 @@ func ExtractObservables(event models.Event) []models.Observable {
 	// types may carry the same key, but only a DNS response gives it this meaning.
 	if event.EventType == "dns_query" {
 		domain := normalizeObservable(ObservableDomain, event.Domain)
-		for _, value := range serviceBindingValues(meta["dns_answer_records"], false) {
+		for _, value := range answerRecordValues(meta["dns_answer_records"], false) {
 			if normalizeObservable(ObservableDomain, value) != domain {
 				addAnswer(value)
 			}
@@ -107,7 +107,7 @@ func uniqueObservables(values []models.Observable, limit int) []models.Observabl
 func answerObservables(event models.Event, answers, records any) []models.Observable {
 	received := stringValues(answers)
 	if event.EventType == "dns_query" {
-		received = append(received, serviceBindingValues(records, true)...)
+		received = append(received, answerRecordValues(records, true)...)
 	}
 	domain := normalizeObservable(ObservableDomain, event.Domain)
 	values := make([]models.Observable, 0, len(received))
@@ -146,12 +146,13 @@ func (processor *Processor) eventObservables(event models.Event, envelope Ingres
 	return out
 }
 
-// serviceBindingValues returns the targets and address hints of the SVCB and HTTPS
-// records in a dns_answer_records list. A response can consist of these alone, and
-// then they are the only sign of where the client was sent. Anything that does not
+// answerRecordValues returns what a dns_answer_records list refers to: the addresses
+// of A and AAAA records, which a sensor may report only here, and the targets and
+// address hints of SVCB and HTTPS records. A response can consist of these alone,
+// and then they are the only sign of where the client was sent. Anything that does not
 // have the expected form is skipped. Unless asReceived is set, only what the storage
 // limits allow is read.
-func serviceBindingValues(value any, asReceived bool) []string {
+func answerRecordValues(value any, asReceived bool) []string {
 	records, _ := value.([]any)
 	if !asReceived {
 		records = records[:min(len(records), MaxAnswerRecords)]
@@ -161,7 +162,12 @@ func serviceBindingValues(value any, asReceived bool) []string {
 		record, _ := item.(map[string]any)
 		kind, _ := record["type"].(string)
 		data, _ := record["data"].(string)
-		if strings.EqualFold(kind, "HTTPS") || strings.EqualFold(kind, "SVCB") {
+		switch strings.ToUpper(kind) {
+		case "A", "AAAA":
+			if net.ParseIP(data) != nil {
+				out = append(out, data)
+			}
+		case "HTTPS", "SVCB":
 			if !asReceived {
 				data, _ = truncateUTF8(data, MaxAnswerBytes)
 			}

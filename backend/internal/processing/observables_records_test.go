@@ -61,6 +61,10 @@ func TestExtractObservablesReadsServiceBindings(t *testing.T) {
 			serviceRecord("1 svc.example ipv4hint=192.0.2.1 ipv6hint=2001:db8:0::1"), serviceRecord("2 svc.example ipv4hint=192.0.2.1")),
 			[]string{"destination_ip 192.0.2.1", "cname svc.example", "destination_ip 2001:db8::1"}},
 		{"other record types", recordEvent("e", nil, map[string]any{"type": "TXT", "data": "1 svc.example ipv4hint=192.0.2.1"}), nil},
+		{"address records", recordEvent("e", nil, map[string]any{"type": "A", "ttl": 60, "data": "192.0.2.1"}, map[string]any{"type": "aaaa", "data": "2001:DB8::1"}),
+			[]string{"destination_ip 192.0.2.1", "destination_ip 2001:db8::1"}},
+		{"address record also in the answers", recordEvent("e", []string{"192.0.2.1"}, map[string]any{"type": "A", "data": "192.0.2.1"}), []string{"destination_ip 192.0.2.1"}},
+		{"address records without an address", recordEvent("e", nil, map[string]any{"type": "A", "data": "svc.example"}, map[string]any{"type": "A", "data": ""}, map[string]any{"type": "A"}), nil},
 		{"malformed", recordEvent("e", nil, serviceRecord(""), serviceRecord("1"), serviceRecord("x svc.example ipv4hint=192.0.2.1"),
 			serviceRecord("70000 svc.example"), serviceRecord(7), map[string]any{"type": 5}, map[string]any{},
 			serviceRecord("1 . ipv4hint ipv4hint= ipv4hint=2001:db8::1,192.0.2.999,,x ipv6hint=192.0.2.1 other=192.0.2.1")), nil},
@@ -140,6 +144,7 @@ func TestServiceBindingsDoNotReachDetectors(t *testing.T) {
 	process(public)
 	process(recordEvent("private-hint", nil, serviceRecord("1 . ipv4hint=192.168.1.20 ipv6hint=fd00::20")))
 	process(recordEvent("resolver-hint", nil, serviceRecord("1 dns.google ipv4hint=8.8.8.8 ipv6hint=2001:4860:4860::8888")))
+	process(recordEvent("private-address", nil, map[string]any{"type": "A", "data": "192.168.1.20"}, map[string]any{"type": "A", "data": "8.8.8.8"}))
 	if got := enricher.Rebinding.Stats()["tracked_domains"]; got != 1 {
 		t.Fatalf("rebinding history holds %v names, want only the queried one", got)
 	}

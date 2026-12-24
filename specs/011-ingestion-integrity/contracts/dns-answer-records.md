@@ -34,9 +34,10 @@ kept and deleted together with their event.
 ## Use
 
 - Records are context for the operator.
-- Core looks up the targets and the `ipv4hint` and `ipv6hint` addresses of HTTPS and
-  SVCB records in threat intelligence, like any other answer. A response can hold
-  nothing else, and a listed target would otherwise go unseen. A value that is also in
+- Core looks up the addresses of A and AAAA records, and the targets and the `ipv4hint`
+  and `ipv6hint` addresses of HTTPS and SVCB records, in threat intelligence, like any
+  other answer. A sensor reports the additional addresses of an HTTPS response only
+  here. A response can hold nothing else, and a listed target would otherwise go unseen. A value that is also in
   `answers` is looked up once.
 - Only such a match counts. The records never reach the rebinding, bypass or beacon
   detectors.
