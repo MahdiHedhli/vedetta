@@ -337,9 +337,9 @@ func decodeHINFO(rdata []byte) (cpu, os []byte, err error) {
 // for a local name legitimately returns a public hint beside a private address. They
 // are therefore appended after ordinary answers, where they are still matched against
 // threat intelligence, and never lead the list. A response that carries only service
-// bindings reports them through AnswerRecords alone. Additional-section addresses of a
-// name in the answer section (a mail exchanger, SRV target, or name server) follow the
-// same rule: the name leads and its addresses come after every ordinary answer.
+// bindings reports them through AnswerRecords alone. Additional-section records of a name
+// in the answer section (a mail exchanger, SRV target, or name server) follow the same
+// rule: the name leads, and its aliases and addresses come after every ordinary answer.
 type answerCollector struct {
 	answers   []string
 	service   []string
@@ -391,7 +391,7 @@ func ownerKey(raw []byte) string {
 	return strings.ToLower(escapeWire(raw, " "))
 }
 
-// relate marks a name from the answer section so that its additional records are kept.
+// relate marks a name that the response answers with, so that its additional records are kept.
 func (c *answerCollector) relate(owner string) {
 	if c.targets == nil {
 		c.targets = make(map[string]struct{})
@@ -428,7 +428,7 @@ func (c *answerCollector) add(rr *layers.DNSResourceRecord, additional bool) {
 		c.addService(rr, svcb)
 		svcb.writeTo(&text)
 	default:
-		if additional || !c.addOther(rr, &text) {
+		if !c.addOther(rr, &text, additional) {
 			return
 		}
 	}
@@ -440,25 +440,25 @@ func (c *answerCollector) add(rr *layers.DNSResourceRecord, additional bool) {
 	c.records = append(c.records, AnswerRecord{Type: wireDNSTypeName(rr.Type), TTL: rr.TTL, Data: text.b.String()})
 }
 
-// addOther handles answer-section types whose legacy value is at most a name. It
-// reports whether the type produces a typed record.
-func (c *answerCollector) addOther(rr *layers.DNSResourceRecord, text *recordText) bool {
+// addOther handles types whose legacy value is at most a name. It reports whether the
+// type produces a typed record.
+func (c *answerCollector) addOther(rr *layers.DNSResourceRecord, text *recordText, additional bool) bool {
 	switch rr.Type {
 	case layers.DNSTypeCNAME:
-		c.addName(rr.CNAME)
+		c.addName(rr.CNAME, additional)
 		text.name(rr.CNAME)
 	case layers.DNSTypeNS:
-		c.addName(rr.NS)
+		c.addName(rr.NS, additional)
 		text.name(rr.NS)
 	case layers.DNSTypePTR:
-		c.addName(rr.PTR)
+		c.addName(rr.PTR, additional)
 		text.name(rr.PTR)
 	case layers.DNSTypeMX:
-		c.addName(rr.MX.Name)
+		c.addName(rr.MX.Name, additional)
 		text.token(strconv.Itoa(int(rr.MX.Preference)), " ")
 		text.name(rr.MX.Name)
 	case layers.DNSTypeSRV:
-		c.addName(rr.SRV.Name)
+		c.addName(rr.SRV.Name, additional)
 		text.token(strconv.Itoa(int(rr.SRV.Priority)), " ", strconv.Itoa(int(rr.SRV.Weight)), " ", strconv.Itoa(int(rr.SRV.Port)), " ")
 		text.name(rr.SRV.Name)
 	case layers.DNSTypeTXT:
@@ -493,7 +493,7 @@ func legacyName(raw string) string {
 	return strings.TrimSuffix(strings.TrimSpace(raw), ".")
 }
 
-func (c *answerCollector) addName(raw []byte) {
+func (c *answerCollector) addName(raw []byte, additional bool) {
 	name := legacyName(string(raw))
 	if name == "" {
 		return
@@ -502,7 +502,11 @@ func (c *answerCollector) addName(raw []byte) {
 		c.truncated = true // a shortened name would be a different name
 		return
 	}
-	c.addAnswer(name)
+	if additional {
+		c.addServiceValue(name)
+	} else {
+		c.addAnswer(name)
+	}
 	c.relate(ownerKey(raw))
 }
 

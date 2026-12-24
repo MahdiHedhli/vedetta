@@ -144,10 +144,10 @@ per SVCB/HTTPS parameter, and 32 legacy answers.
 not set for content the sensor never reports: record types missing from the table (SOA,
 DS, TLSA, RRSIG and others), SVCB/HTTPS parameters missing from it (`mandatory`,
 `no-default-alpn`, `dohpath`, unknown keys), malformed records, which are skipped whole,
-and additional-section records whose owner is not a name given in the answer section,
-such as an MX, SRV, or NS target.
+and additional-section records whose owner is not a name the response answers with, such
+as an MX, SRV, or NS target.
 
-SVCB/HTTPS targets, address hints, and additional addresses join `answers` only after
+SVCB/HTTPS targets, address hints, and additional names and addresses join `answers` only after
 every ordinary answer. A response with nothing but service bindings reports them in
 `answer_records` alone. Core treats the first answer as the resolved address, and a
 connection hint is not one.
