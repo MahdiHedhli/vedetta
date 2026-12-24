@@ -528,11 +528,15 @@ func IsAuthorizationError(err error) bool {
 func (c *CoreClient) newJSONRequest(ctx context.Context, method, path string, payload any, allowBootstrap bool) (*http.Request, error) {
 	var body io.Reader
 	if payload != nil {
-		data, err := json.Marshal(payload)
-		if err != nil {
+		// The body is never embedded in HTML. Escaping <, >, and & for that case would
+		// spend six bytes on each one in captured names.
+		var data bytes.Buffer
+		encoder := json.NewEncoder(&data)
+		encoder.SetEscapeHTML(false)
+		if err := encoder.Encode(payload); err != nil {
 			return nil, fmt.Errorf("marshal payload: %w", err)
 		}
-		body = bytes.NewReader(data)
+		body = bytes.NewReader(bytes.TrimSuffix(data.Bytes(), []byte("\n")))
 	}
 
 	req, err := http.NewRequestWithContext(ctx, method, c.BaseURL+path, body)

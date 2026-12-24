@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -917,5 +918,30 @@ func TestPreflightTokenPersistenceWithoutExistingTokenLeavesNoCredential(t *test
 	}
 	if len(entries) != 0 {
 		t.Fatalf("preflight left probe files: %+v", entries)
+	}
+}
+
+func TestPushDNSBodyIsCompactJSON(t *testing.T) {
+	if err := os.WriteFile(testTokenPath(t), []byte("synthetic-device-token"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bodies := make(chan []byte, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("read body: %v", err)
+		}
+		bodies <- raw
+	}))
+	defer server.Close()
+	core, err := New(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := core.PushDNS(context.Background(), map[string]string{"domain": `<a&b>"\.example`}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := string(<-bodies), `{"domain":"<a&b>\"\\.example"}`; got != want {
+		t.Fatalf("body = %q, want %q", got, want)
 	}
 }
