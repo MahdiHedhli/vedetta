@@ -100,7 +100,7 @@ func (s *Server) handleCreateToken(w http.ResponseWriter, r *http.Request) {
 	// The setup code was already consumed atomically above (consumeSetupCode), so
 	// nothing to clear here — a concurrent replay could never reach this point.
 
-	log.Printf("Token created: %s (scope=%s, label=%s)", token.TokenID, scope, body.Label)
+	log.Printf("Token created: %s (scope=%s, label=%q)", token.TokenID, scope, body.Label)
 	s.logInfo("auth", fmt.Sprintf("Token created: %s (scope=%s)", token.TokenID, scope))
 
 	// Return the raw token (only displayed once)
