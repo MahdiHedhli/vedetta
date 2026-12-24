@@ -85,7 +85,7 @@ func (p *AdGuardPoller) run() {
 	p.activityLog.Info("ingest", fmt.Sprintf("AdGuard poller started — polling every %s", p.interval))
 
 	// Initial poll immediately
-	p.poll()
+	p.pollOnce()
 
 	// Then poll on interval
 	ticker := time.NewTicker(p.interval)
@@ -94,12 +94,17 @@ func (p *AdGuardPoller) run() {
 	for {
 		select {
 		case <-ticker.C:
-			p.poll()
+			p.pollOnce()
 		case <-p.stopCh:
 			p.activityLog.Info("ingest", "AdGuard poller stopped")
 			return
 		}
 	}
+}
+
+// pollOnce runs one contained poll cycle.
+func (p *AdGuardPoller) pollOnce() {
+	runPollCycle(p.db, p.activityLog, "adguard", "AdGuard Home", p.poll)
 }
 
 // poll fetches new queries and ingests them.

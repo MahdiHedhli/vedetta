@@ -418,7 +418,7 @@ func (e *Enricher) enrichEvent(event *models.Event) {
 			if isHighRiskDevice {
 				scores = append(scores, 0.25) // Additional boost
 				descriptions = append(descriptions, "This rebinding targets a high-risk device (new or IoT/embedded hardware), which is particularly dangerous.")
-				log.Printf("SNR: +0.25 rebinding boost for high-risk device (domain=%s, vendor=%s, segment=%s)", event.Domain, event.DeviceVendor, event.NetworkSegment)
+				log.Printf("SNR: +0.25 rebinding boost for high-risk device (domain=%q, vendor=%q, segment=%q)", event.Domain, event.DeviceVendor, event.NetworkSegment)
 			}
 		}
 	}
@@ -542,7 +542,7 @@ func (e *Enricher) enrichEvent(event *models.Event) {
 			if !containsTag(event.Tags, "iot_context") {
 				event.Tags = appendUnique(event.Tags, "iot_context")
 			}
-			log.Printf("SNR: +0.12 boost for iot/guest segment device (domain=%s, segment=%s, score=%.2f)", event.Domain, event.NetworkSegment, event.AnomalyScore)
+			log.Printf("SNR: +0.12 boost for iot/guest segment device (domain=%q, segment=%q, score=%.2f)", event.Domain, event.NetworkSegment, event.AnomalyScore)
 		}
 	}
 
@@ -596,13 +596,13 @@ func (e *Enricher) enrichEvent(event *models.Event) {
 			event.Tags = appendUnique(event.Tags, "new_device_context")
 			descriptions = append(descriptions, "This activity originated from a device that was first discovered on the network very recently (within the last 48 hours), which significantly increases suspicion.")
 		}
-		log.Printf("SNR: +0.15 boost for new_device (domain=%s, vendor=%s, score=%.2f)", event.Domain, event.DeviceVendor, event.AnomalyScore)
+		log.Printf("SNR: +0.15 boost for new_device (domain=%q, vendor=%q, score=%.2f)", event.Domain, event.DeviceVendor, event.AnomalyScore)
 	}
 
 	// Very new device boost (< 1 hour): Even higher risk
 	if containsTag(event.Tags, "very_new_device") && event.AnomalyScore > 0.2 {
 		event.AnomalyScore = math.Min(1.0, event.AnomalyScore+0.10)
-		log.Printf("SNR: +0.10 boost for very_new_device (<1h) (domain=%s, score=%.2f)", event.Domain, event.AnomalyScore)
+		log.Printf("SNR: +0.10 boost for very_new_device (<1h) (domain=%q, score=%.2f)", event.Domain, event.AnomalyScore)
 	}
 
 	// EOL Router / High-Risk Device boost (new feature for IC3 2026-03-12 AVrecon advisory)
@@ -616,7 +616,7 @@ func (e *Enricher) enrichEvent(event *models.Event) {
 			event.Tags = appendUnique(event.Tags, "eol_device_context")
 			descriptions = append(descriptions, "This activity originated from an End-of-Life (EOL) router or IoT device matching models known to be heavily exploited by AVrecon malware (FBI IC3 FLASH 2026-03-12). These devices rarely receive security updates and are commonly sold as residential proxies.")
 		}
-		log.Printf("SNR: +%.2f boost for EOL router/device (domain=%s, vendor=%s, score=%.2f)", boost, event.Domain, event.DeviceVendor, event.AnomalyScore)
+		log.Printf("SNR: +%.2f boost for EOL router/device (domain=%q, vendor=%q, score=%.2f)", boost, event.Domain, event.DeviceVendor, event.AnomalyScore)
 	}
 
 	// Extra boost for DNS bypass from high-risk devices (SNR-13)
@@ -633,7 +633,7 @@ func (e *Enricher) enrichEvent(event *models.Event) {
 
 		if isHighRiskDevice && event.AnomalyScore > 0.2 {
 			event.AnomalyScore = math.Min(1.0, event.AnomalyScore+0.12)
-			log.Printf("SNR: +0.12 bypass boost for high-risk device (domain=%s, vendor=%s, segment=%s, score=%.2f)", event.Domain, event.DeviceVendor, event.NetworkSegment, event.AnomalyScore)
+			log.Printf("SNR: +0.12 bypass boost for high-risk device (domain=%q, vendor=%q, segment=%q, score=%.2f)", event.Domain, event.DeviceVendor, event.NetworkSegment, event.AnomalyScore)
 		}
 	}
 

@@ -64,7 +64,7 @@ These defaults are set in `collector/config/unifi_transform.lua` and
 | Setting | Default | Where | Rationale |
 | --- | --- | --- | --- |
 | WAN-inbound rollup window | **900 s (15 min)** | `ROLLUP_WINDOW_SECONDS` in `unifi_transform.lua` | Individual WAN-scan drops are internet background radiation; one rollup event per 15 min keeps the trend visible without flooding the events table. Initial value; Phase 5 live validation (T5.2, LOCAL-ONLY) may retune against observed volume. |
-| Firewall event throttle | **2,000 events / 60 s** | `throttle` filter in `fluent-bit.conf` (`Rate 2000, Window 1, Interval 60s`) | Pi-4-first ceiling. Runs after the transform, so it caps emitted events (rollups + individuals). Excess is sampled/dropped, never queued — a storm degrades to sampling, not OOM/SD-card thrash. |
+| Firewall event throttle | **2,000 events / 60 s** | `throttle` filter in `fluent-bit.conf` (`Rate 200, Window 10, Interval 6s`: Rate × Window events over Window × Interval) | Pi-4-first ceiling. Runs after the transform, so it caps emitted events (rollups + individuals). Excess is sampled/dropped, never queued — a storm degrades to sampling, not OOM/SD-card thrash. |
 | Syslog input memory buffer | **16 MB** | `Mem_Buf_Limit` on the syslog `[INPUT]` | Bounds collector memory under flood before the throttle even engages. |
 | `raw_log` truncation | **1 KB** | `RAW_LOG_MAX` in `unifi_transform.lua` | Keeps metadata bounded; full line context without unbounded rows. |
 
