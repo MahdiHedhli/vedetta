@@ -52,6 +52,8 @@ type AdGuardPoller struct {
 const (
 	adGuardWatermarkFutureSkew = time.Hour
 	adGuardCatchUpBatches      = 10
+	// A few refused rows can be most of a quiet poll. Root queries have no name.
+	adGuardMinRefused = 10
 
 	// Bounds shared with the sensor's DNS answer contract.
 	adGuardMaxAnswers       = 32
@@ -285,6 +287,10 @@ func (p *AdGuardPoller) pollNewest() bool {
 	}
 	accepted := inserted + duplicates
 	_ = p.db.MarkCollectionSuccess(context.Background(), "adguard", "dns_poller", "AdGuard Home", int64(accepted), time.Now().UTC())
+	if refused := len(newQueries) - accepted; refused >= adGuardMinRefused && refused > accepted {
+		// Collection went on, but too little of the log is readable to call it healthy.
+		_ = p.db.MarkCollectionError(context.Background(), "adguard", "dns_poller", "AdGuard Home", "most query log rows were refused", time.Now().UTC())
+	}
 
 	// Log success
 	msg := fmt.Sprintf("Ingested %d DNS queries from AdGuard (%d duplicates, %d produced findings)", accepted, duplicates, findingEvents)
@@ -315,6 +321,9 @@ func (p *AdGuardPoller) ingest(queries []AdGuardQuery) (inserted, duplicates, fi
 		events = append(events, *event)
 	}
 	if skipped := len(queries) - len(events); skipped > 0 {
+		accounting := processing.BatchAccounting{Received: skipped}
+		accounting.Reject(processing.RejectMalformedRecord, skipped)
+		recordPollerAccounting(context.Background(), p.processor, "adguard", accounting)
 		msg := fmt.Sprintf("Skipped %d AdGuard query-log rows without a usable time, client, or name", skipped)
 		p.activityLog.Warn("ingest", msg)
 		log.Printf("dnspoller/adguard: %s", msg)

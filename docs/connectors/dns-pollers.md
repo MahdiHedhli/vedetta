@@ -70,11 +70,13 @@ entire pre-Vedetta history. A missing or non-advancing cursor is still a visible
 error, and every page is byte-bounded and rejected if the server returns more rows than
 requested.
 
-A row that cannot be read, or has no time, client, or name, is skipped and counted in the
-activity log; the other rows on its page are still collected. If a batch has rows newer
-than the watermark and no usable row, the source is marked unhealthy and the watermark
-stays where it was. The same applies when no time in a batch can be read, because those
-rows may be new.
+A row that cannot be read, or has no time, client, or name, is skipped, reported in the
+activity log, and counted for the source as rejected with the reason `malformed_record`;
+the other rows on its page are still collected. If ten or more rows, and more than half of
+the new ones, are refused, the source is marked unhealthy while collection goes on. If a
+batch has rows newer than the watermark and no usable row, the source is marked unhealthy
+and the watermark stays where it was. The same applies when no time in a batch can be
+read, because those rows may be new.
 
 ### Answers
 
