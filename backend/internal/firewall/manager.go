@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -33,6 +34,7 @@ type Manager struct {
 	mu             sync.RWMutex
 	stopChs        map[string]chan struct{}
 	sinkErrors     map[string]string
+	cycleErrors    map[string]string // loop name -> why its last cycle was cut short
 	running        bool
 }
 
@@ -45,6 +47,7 @@ func NewManager(sink EventSink) *Manager {
 		inventoryEvery: 300 * time.Second,
 		stopChs:        make(map[string]chan struct{}),
 		sinkErrors:     make(map[string]string),
+		cycleErrors:    make(map[string]string),
 	}
 }
 
@@ -66,6 +69,45 @@ func (m *Manager) Register(cfg ConnectorConfig, conn Connector) {
 	m.connectors[cfg.Name] = conn
 	m.configs[cfg.Name] = cfg
 	delete(m.sinkErrors, cfg.Name)
+	delete(m.cycleErrors, cfg.Name)
+	delete(m.cycleErrors, inventoryLoopName(cfg.Name))
+}
+
+// inventoryLoopName names a connector's inventory loop, which runs beside its
+// poll loop.
+func inventoryLoopName(name string) string { return name + ":inventory" }
+
+// runCycle runs one cycle of a connector loop and contains a panic to it. The
+// loops are goroutines, where an unrecovered panic would end the whole process.
+// The failure shows in the connector's health until that loop completes a cycle.
+func (m *Manager) runCycle(loopName string, cycle func()) {
+	defer func() {
+		rec := recover()
+		m.mu.Lock()
+		if rec == nil {
+			delete(m.cycleErrors, loopName)
+		} else {
+			m.cycleErrors[loopName] = "collection cycle failed unexpectedly"
+		}
+		m.mu.Unlock()
+		if rec != nil {
+			log.Printf("Firewall connector loop %q panicked: %v\n%s", loopName, rec, debug.Stack())
+		}
+	}()
+	cycle()
+}
+
+// coreErrorLocked returns the Core-side problem that overrides a connector's own
+// health report, or "". The caller holds m.mu.
+func (m *Manager) coreErrorLocked(name string) string {
+	for _, reason := range []string{
+		m.cycleErrors[name], m.cycleErrors[inventoryLoopName(name)], m.sinkErrors[name],
+	} {
+		if reason != "" {
+			return reason
+		}
+	}
+	return ""
 }
 
 // Start begins polling all enabled firewall connectors.
@@ -98,7 +140,7 @@ func (m *Manager) Start() error {
 		// Client-inventory sync (enrichment only) for connectors that support it.
 		if lister, ok := conn.(ClientLister); ok && m.deviceSink != nil {
 			invStop := make(chan struct{})
-			m.stopChs[name+":inventory"] = invStop
+			m.stopChs[inventoryLoopName(name)] = invStop
 			go m.inventoryLoop(name, lister, m.inventoryEvery, invStop)
 		}
 	}
@@ -116,13 +158,13 @@ func (m *Manager) inventoryLoop(name string, lister ClientLister, interval time.
 	log.Printf("Firewall connector %q inventory sync every %s", name, interval)
 
 	// Run one sync promptly so the registry is populated without waiting a full interval.
-	m.doInventory(name, lister)
+	m.runCycle(inventoryLoopName(name), func() { m.doInventory(name, lister) })
 	for {
 		select {
 		case <-stop:
 			return
 		case <-ticker.C:
-			m.doInventory(name, lister)
+			m.runCycle(inventoryLoopName(name), func() { m.doInventory(name, lister) })
 		}
 	}
 }
@@ -182,7 +224,7 @@ func (m *Manager) pollLoop(name string, conn Connector, interval time.Duration, 
 			log.Printf("Firewall connector %q polling stopped", name)
 			return
 		case <-ticker.C:
-			m.doPoll(name, conn)
+			m.runCycle(name, func() { m.doPoll(name, conn) })
 		}
 	}
 }
@@ -231,7 +273,7 @@ func (m *Manager) List() []ConnectorHealth {
 	snapshots := m.connectorHealthSnapshots()
 	out := make([]ConnectorHealth, 0, len(snapshots))
 	for _, snapshot := range snapshots {
-		out = append(out, connectorHealth(snapshot.conn, snapshot.sinkError))
+		out = append(out, connectorHealth(snapshot.conn, snapshot.coreError))
 	}
 	return out
 }
@@ -252,7 +294,7 @@ func (m *Manager) ListNamed() []NamedHealth {
 		out = append(out, NamedHealth{
 			Name:   snapshot.name,
 			Type:   snapshot.connectorType,
-			Health: connectorHealth(snapshot.conn, snapshot.sinkError),
+			Health: connectorHealth(snapshot.conn, snapshot.coreError),
 		})
 	}
 	return out
@@ -262,19 +304,19 @@ func (m *Manager) ListNamed() []NamedHealth {
 func (m *Manager) Health(name string) (ConnectorHealth, error) {
 	m.mu.RLock()
 	conn, ok := m.connectors[name]
-	sinkError := m.sinkErrors[name]
+	coreError := m.coreErrorLocked(name)
 	m.mu.RUnlock()
 	if !ok {
 		return ConnectorHealth{}, fmt.Errorf("connector %q not found", name)
 	}
-	return connectorHealth(conn, sinkError), nil
+	return connectorHealth(conn, coreError), nil
 }
 
 type connectorHealthSnapshot struct {
 	name          string
 	connectorType string
 	conn          Connector
-	sinkError     string
+	coreError     string
 }
 
 // connectorHealthSnapshots copies every manager-owned value needed to report
@@ -290,19 +332,19 @@ func (m *Manager) connectorHealthSnapshots() []connectorHealthSnapshot {
 			name:          name,
 			connectorType: m.configs[name].Type,
 			conn:          conn,
-			sinkError:     m.sinkErrors[name],
+			coreError:     m.coreErrorLocked(name),
 		})
 	}
 	return snapshots
 }
 
-// connectorHealth overlays Core-side persistence failures on transport health
-// reported by the connector. A successful controller HTTP poll is not a
-// successful collection cycle until the unified processor commits its events.
-func connectorHealth(conn Connector, sinkError string) ConnectorHealth {
+// connectorHealth overlays Core-side failures on transport health reported by the
+// connector. A successful controller HTTP poll is not a successful collection
+// cycle until the unified processor commits its events.
+func connectorHealth(conn Connector, coreError string) ConnectorHealth {
 	health := conn.Health()
-	if sinkError != "" {
-		health.LastError = sinkError
+	if coreError != "" {
+		health.LastError = coreError
 	}
 	return health
 }
