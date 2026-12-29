@@ -109,27 +109,18 @@ func (r *RebindingDetector) evictStale(now time.Time) {
 	}
 }
 
-// isPrivateIP checks if an IP address is private (RFC 1918) or link-local (169.254.0.0/16).
+// isPrivateIP checks if an IP address is private (RFC 1918, RFC 4193) or IPv4
+// link-local (169.254.0.0/16).
 func isPrivateIP(ip string) bool {
 	parsed := net.ParseIP(ip)
 	if parsed == nil {
 		return false
 	}
-
-	// Check RFC 1918 ranges
 	if parsed.IsPrivate() {
 		return true
 	}
-
-	// Check link-local (169.254.0.0/16)
-	if parsed.String()[:7] == "169.254" {
-		_, linkLocal, _ := net.ParseCIDR("169.254.0.0/16")
-		if linkLocal != nil && linkLocal.Contains(parsed) {
-			return true
-		}
-	}
-
-	return false
+	v4 := parsed.To4()
+	return v4 != nil && v4.IsLinkLocalUnicast()
 }
 
 // Stats returns statistics about the detector's history (for monitoring/debugging).
