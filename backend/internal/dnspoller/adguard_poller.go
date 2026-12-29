@@ -151,7 +151,7 @@ func (p *AdGuardPoller) run() {
 	p.activityLog.Info("ingest", fmt.Sprintf("AdGuard poller started — polling every %s", p.interval))
 
 	// Initial poll immediately
-	p.poll()
+	p.pollOnce()
 
 	// Then poll on interval
 	ticker := time.NewTicker(p.interval)
@@ -160,12 +160,17 @@ func (p *AdGuardPoller) run() {
 	for {
 		select {
 		case <-ticker.C:
-			p.poll()
+			p.pollOnce()
 		case <-p.stopCh:
 			p.activityLog.Info("ingest", "AdGuard poller stopped")
 			return
 		}
 	}
+}
+
+// pollOnce runs one contained poll cycle.
+func (p *AdGuardPoller) pollOnce() {
+	runPollCycle(p.db, p.activityLog, "adguard", "AdGuard Home", p.poll)
 }
 
 // poll collects current queries, then spends at most one more batch on rows missed
@@ -369,6 +374,9 @@ func (p *AdGuardPoller) beginCatchUp(batch adGuardQueryBatch, floor time.Time, u
 func (p *AdGuardPoller) catchUp() {
 	p.mu.Lock()
 	cursor, floor, left, unseen := p.catchUpCursor, p.catchUpFloor, p.catchUpLeft, p.catchUpUnseen
+	if left > 0 {
+		p.catchUpLeft-- // before the attempt, so that one cut short counts too
+	}
 	p.mu.Unlock()
 	if left == 0 {
 		return
