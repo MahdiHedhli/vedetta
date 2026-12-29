@@ -434,6 +434,7 @@ PREV_REF="$(git rev-parse HEAD)"
 # commit. Falls back to the hash when already detached.
 PREV_BRANCH="$(git symbolic-ref -q --short HEAD || echo "$PREV_REF")"
 PREV_DESC="$(git describe --tags --always 2>/dev/null || echo "$PREV_REF")"
+HEAD_DESC="$PREV_DESC"   # what an in-place rebuild runs, even when --from is given
 if [ -n "$FROM_REF" ]; then
   PREV_REF="$(git rev-parse --verify --quiet "${FROM_REF}^{commit}" || true)"
   [ -n "$PREV_REF" ] || { err "--from ref not found: ${FROM_REF}"; exit 2; }
@@ -447,7 +448,7 @@ if [ -n "$TARGET_REF" ]; then
     || { err "target ref not found: ${TARGET_REF}"; exit 2; }
   TARGET_DESC="$TARGET_REF"
 else
-  TARGET_DESC="${PREV_DESC} (rebuild in place)"
+  TARGET_DESC="${HEAD_DESC} (rebuild in place)"
 fi
 
 PROJECT="$(detect_project)"
@@ -921,18 +922,24 @@ compose_build_core || fail "docker compose build failed"
 # rollback runs; this guard blocks the SILENT case where an empty volume
 # would pass every check while the real data stayed stranded in ${VOL_DATA}.
 backend_mounts_data_volume() {
+  # Read mounts only from the backend's own `volumes:` list. `ports:` entries also
+  # carry a `target:` key, and Compose does not promise an order for these keys:
+  # v5 prints `ports:` after `volumes:`, older releases print it before.
   docker compose config 2>/dev/null | awk -v expected="$VOL_DATA" '
     function finish_mount() {
-      if (inb && mt == "volume" && ms == "vedetta-data" && md == "/data") mounted = 1
+      if (inb && inm && mt == "volume" && ms == "vedetta-data" && md == "/data") mounted = 1
+      mt = ms = md = ""
     }
-    /^services:$/ { section = "services"; next }
-    /^volumes:$/  { finish_mount(); inb = 0; section = "volumes"; next }
-    section == "services" && /^  [^ ]/ {
-      finish_mount(); inb = ($0 == "  backend:"); mt = ms = md = ""; next
+    /^[^ ]/ {
+      finish_mount(); inb = inm = inv = 0
+      section = $0; sub(/:.*$/, "", section); next
     }
-    inb && /^      - type: / { finish_mount(); mt = $3; ms = md = ""; next }
-    inb && /^        source: / { ms = $2; next }
-    inb && /^        target: / { md = $2; next }
+    section == "services" && /^  [^ ]/ { finish_mount(); inb = ($0 == "  backend:"); inm = 0; next }
+    inb && /^    [^ ]/ { finish_mount(); inm = ($0 == "    volumes:"); next }
+    inb && inm && /^      - / { finish_mount() }
+    inb && inm && /^      - type: / { mt = $3; next }
+    inb && inm && /^        source: / { ms = $2; next }
+    inb && inm && /^        target: / { md = $2; next }
     section == "volumes" && /^  [^ ]/ { inv = ($0 == "  vedetta-data:"); next }
     inv && /^    name: / { volume_name = $2; next }
     END { finish_mount(); exit !(mounted && volume_name == expected) }
