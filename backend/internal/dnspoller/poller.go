@@ -84,7 +84,7 @@ func (p *Poller) run() {
 	p.activityLog.Info("ingest", fmt.Sprintf("Pi-hole poller started — polling every %s", p.interval))
 
 	// Initial poll immediately
-	p.poll()
+	p.pollOnce()
 
 	// Then poll on interval
 	ticker := time.NewTicker(p.interval)
@@ -93,12 +93,17 @@ func (p *Poller) run() {
 	for {
 		select {
 		case <-ticker.C:
-			p.poll()
+			p.pollOnce()
 		case <-p.stopCh:
 			p.activityLog.Info("ingest", "Pi-hole poller stopped")
 			return
 		}
 	}
+}
+
+// pollOnce runs one contained poll cycle.
+func (p *Poller) pollOnce() {
+	runPollCycle(p.db, p.activityLog, "pihole", "Pi-hole", p.poll)
 }
 
 // poll fetches new queries and ingests them.

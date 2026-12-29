@@ -33,8 +33,9 @@ func ScoreDGA(domain string) DGAResult {
 
 	// Skip known-benign high-entropy domains (CDNs, major CDNs, update infra)
 	// These are extremely common sources of DGA false positives.
+	// Match whole labels, so that only the domain and its subdomains are exempt.
 	for _, benign := range knownBenignHighEntropyDomains {
-		if strings.HasSuffix(domain, benign) {
+		if domain == benign || strings.HasSuffix(domain, "."+benign) {
 			return DGAResult{Label: effectiveLabel(domain)}
 		}
 	}

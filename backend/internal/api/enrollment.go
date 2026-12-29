@@ -27,8 +27,12 @@ type EnrollmentStore struct {
 	// instead of a permanent 401. Expired after redemptionTTL and capped in size so
 	// it cannot grow without limit.
 	redemptions map[string]redemption
-	ttl         time.Duration
-	now         func() time.Time
+	// minted numbers the codes in order. cancelled holds, per sensor, the number of
+	// the last code its cancellation covers, so that restore cannot undo it.
+	minted    uint64
+	cancelled map[string]uint64
+	ttl       time.Duration
+	now       func() time.Time
 }
 
 // codeRecord is a minted enrollment code's state: when it expires and, for a
@@ -38,6 +42,7 @@ type EnrollmentStore struct {
 type codeRecord struct {
 	exp      time.Time
 	sensorID string // "" = generic new-sensor code; non-empty = reset code bound to this sensor
+	number   uint64 // position in minting order
 }
 
 // redemption is the memory of a single consumed enrollment code.
@@ -67,6 +72,7 @@ func NewEnrollmentStore() *EnrollmentStore {
 	return &EnrollmentStore{
 		codes:       make(map[string]codeRecord),
 		redemptions: make(map[string]redemption),
+		cancelled:   make(map[string]uint64),
 		ttl:         enrollmentCodeTTL,
 		now:         time.Now,
 	}
@@ -159,7 +165,7 @@ func (s *EnrollmentStore) Generate() (string, time.Time) {
 // GenerateForSensor mints a single-use RESET code bound to one existing
 // sensor_id. Only that sensor can redeem it (ConsumeReset), so possession of an
 // enrollment code can never be used to revoke/impersonate a different, guessable
-// sensor_id (beta-gate B1a).
+// sensor_id (beta-gate B1a). It replaces any earlier reset code for the sensor.
 func (s *EnrollmentStore) GenerateForSensor(sensorID string) (string, time.Time) {
 	return s.generate(strings.TrimSpace(sensorID))
 }
@@ -169,9 +175,33 @@ func (s *EnrollmentStore) generate(sensorID string) (string, time.Time) {
 	exp := s.now().Add(s.ttl)
 	s.mu.Lock()
 	s.sweepLocked()
-	s.codes[code] = codeRecord{exp: exp, sensorID: sensorID}
+	s.cancelResetsLocked(sensorID)
+	s.minted++
+	s.codes[code] = codeRecord{exp: exp, sensorID: sensorID, number: s.minted}
 	s.mu.Unlock()
 	return code, exp
+}
+
+// CancelResets drops every unspent reset code bound to sensorID. Call it once a
+// sensor has been removed: a code minted before that must not bring it back.
+func (s *EnrollmentStore) CancelResets(sensorID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.cancelResetsLocked(strings.TrimSpace(sensorID))
+}
+
+// cancelResetsLocked leaves generic codes alone. It also covers a code that a
+// registration in progress has spent and might give back. Caller holds s.mu.
+func (s *EnrollmentStore) cancelResetsLocked(sensorID string) {
+	if sensorID == "" {
+		return
+	}
+	for code, rec := range s.codes {
+		if rec.sensorID == sensorID {
+			delete(s.codes, code)
+		}
+	}
+	s.cancelled[sensorID] = s.minted
 }
 
 // ConsumeNewSensor validates and spends a code presented to enroll a BRAND-NEW
@@ -216,14 +246,14 @@ type codeClaim struct {
 // after nothing was issued for it. claim removed the code from the store and handed
 // out exactly one codeClaim, so while a claim is outstanding nobody else can spend the
 // code. Call it at most once per claim, and never once a token was stored. An
-// expired code stays dead.
+// expired code stays dead, and so does one that was cancelled in the meantime.
 func (s *EnrollmentStore) restore(claim codeClaim) {
 	if claim.code == "" {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.now().After(claim.rec.exp) {
+	if s.now().After(claim.rec.exp) || (claim.rec.sensorID != "" && claim.rec.number <= s.cancelled[claim.rec.sensorID]) {
 		return
 	}
 	s.codes[claim.code] = claim.rec
