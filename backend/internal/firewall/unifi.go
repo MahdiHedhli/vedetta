@@ -374,7 +374,10 @@ func (uc *UniFiConnector) getSystemInfo(ctx context.Context) (*FirewallInfo, err
 		return nil, fmt.Errorf("invalid self response format")
 	}
 
-	selfData := data[0].(map[string]interface{})
+	selfData, ok := data[0].(map[string]interface{})
+	if !ok {
+		return nil, fmt.Errorf("invalid self response format")
+	}
 
 	info := &FirewallInfo{
 		Model:    getStringField(selfData, "model"),
@@ -413,7 +416,11 @@ func (uc *UniFiConnector) fetchIPSEvents(ctx context.Context, baseURL string) ([
 
 	var events []FirewallEvent
 	for _, item := range data {
-		event := uc.parseIPSEvent(item.(map[string]interface{}))
+		fields, ok := item.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		event := uc.parseIPSEvent(fields)
 		if event != nil {
 			events = append(events, *event)
 		}
@@ -449,7 +456,11 @@ func (uc *UniFiConnector) fetchAlarms(ctx context.Context, baseURL string) ([]Fi
 
 	var events []FirewallEvent
 	for _, item := range data {
-		event := uc.parseAlarmEvent(item.(map[string]interface{}))
+		fields, ok := item.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		event := uc.parseAlarmEvent(fields)
 		if event != nil {
 			events = append(events, *event)
 		}

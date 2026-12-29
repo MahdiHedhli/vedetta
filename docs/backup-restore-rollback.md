@@ -92,9 +92,20 @@ inventory and API tokens.
 ```sh
 docker compose stop backend
 docker compose cp ./vedetta-backup-<ts>.db backend:/data/vedetta.db
-docker compose start backend
+# Remove the replaced database's leftover journal files. If they stay, SQLite applies
+# them to the restored file and Core fails with "database disk image is malformed".
+docker compose run --rm --no-deps -T --entrypoint sh backend \
+  -c 'rm -f /data/vedetta.db-wal /data/vedetta.db-shm'
+docker compose start backend        # leave this out when rolling back (section 4)
 docker compose logs -f backend      # confirm it opens the DB and migrations settle
 ```
+
+If Core already reports a malformed database after a restore, your backup file is not
+affected. Run these commands again.
+
+`scripts/upgrade.sh` keeps its backup in `../vedetta-backups/upgrade-<ts>/`. A file named
+`vedetta-db-pre-<ts>.db` is an online backup, so use the commands above with its path. A
+file named `vedetta-data-<ts>.tar.gz` is a cold tarball, so use the commands below.
 
 ### From a cold tarball (Option B)
 
@@ -102,8 +113,11 @@ docker compose logs -f backend      # confirm it opens the DB and migrations set
 docker compose down
 docker run --rm -v vedetta_vedetta-data:/data -v "$PWD":/backup alpine \
   sh -c 'rm -rf /data/* && tar xzf /backup/vedetta-data-<ts>.tar.gz -C /data'
-docker compose up -d
+docker compose up -d                # leave this out when rolling back (section 4)
 ```
+
+Replace `"$PWD"` with the full path of the folder that holds the tarball if it is
+somewhere else.
 
 Verify:
 
@@ -294,7 +308,10 @@ relationships.
 docker compose stop backend
 git checkout <previous-release-tag>
 
-# 2. Restore the pre-update database using section 2.
+# 2. Restore the pre-update database using section 2, but leave out its final
+#    `docker compose start` or `docker compose up -d`. Until step 3 rebuilds it, the
+#    image is still the newer version, and starting it would migrate the restored
+#    database again.
 
 # 3. Rebuild/start the matching previous version and verify it:
 docker compose up -d --build
