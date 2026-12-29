@@ -1325,14 +1325,14 @@ func (s *Server) handleSensorRegister(w http.ResponseWriter, r *http.Request) {
 				if refreshErr == nil {
 					deliveryEpoch, epochErr := s.DB.IssueARPCacheDeliveryEpoch(body.SensorID)
 					if epochErr != nil {
-						log.Printf("Sensor %s delivery-session issue failed: %v", body.SensorID, epochErr)
+						log.Printf("Sensor %q delivery-session issue failed: %v", body.SensorID, epochErr)
 						// The bearer was already committed and is the only recoverable copy.
 						// Return it even when the optional ARP-cache delivery session cannot
 						// be issued; an empty epoch keeps cache evidence provisional until a
 						// later registration succeeds instead of stranding the sensor.
 						deliveryEpoch = ""
 					}
-					log.Printf("Sensor %s re-registered via idempotent enrollment replay — returning existing token %s", body.SensorID, tokenID)
+					log.Printf("Sensor %q re-registered via idempotent enrollment replay — returning existing token %s", body.SensorID, tokenID)
 					writeJSON(w, http.StatusOK, sensorRegistrationResponse{
 						Status:        "registered",
 						SensorID:      body.SensorID,
@@ -1346,12 +1346,12 @@ func (s *Server) handleSensorRegister(w http.ResponseWriter, r *http.Request) {
 				if !errors.Is(refreshErr, store.ErrSensorRemoved) &&
 					!errors.Is(refreshErr, store.ErrSensorTokenInactive) &&
 					!errors.Is(refreshErr, store.ErrSensorNotFound) {
-					log.Printf("Sensor %s idempotent replay refresh failed: %v", body.SensorID, refreshErr)
+					log.Printf("Sensor %q idempotent replay refresh failed: %v", body.SensorID, refreshErr)
 					writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "failed to refresh sensor registration"})
 					return
 				}
 			}
-			log.Printf("Sensor %s replayed a redeemed code whose token is no longer active — falling through to normal enrollment", body.SensorID)
+			log.Printf("Sensor %q replayed a redeemed code whose token is no longer active — falling through to normal enrollment", body.SensorID)
 		}
 	}
 
@@ -1405,7 +1405,7 @@ func (s *Server) handleSensorRegister(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case presentedToken != nil && presentedToken.Scope == auth.ScopeAdmin:
 			// Admin-initiated reset/reactivation.
-			log.Printf("Sensor %s reset by admin token %s — revoking any old token, issuing a new one", body.SensorID, presentedToken.TokenID)
+			log.Printf("Sensor %q reset by admin token %s — revoking any old token, issuing a new one", body.SensorID, presentedToken.TokenID)
 			resetExisting = true
 			reactivationActor = "token:" + presentedToken.TokenID
 		case presentedToken != nil:
@@ -1419,7 +1419,7 @@ func (s *Server) handleSensorRegister(w http.ResponseWriter, r *http.Request) {
 			// {"sensor_id":...}). A generic new-sensor code is REFUSED here, so possession
 			// of any enrollment code cannot revoke/impersonate a guessable sensor_id or
 			// resurrect a revoked one. Single-use: the code is spent by ConsumeReset.
-			log.Printf("Sensor %s reset via a bound enrollment code — revoking any old token, issuing a new one", body.SensorID)
+			log.Printf("Sensor %q reset via a bound enrollment code — revoking any old token, issuing a new one", body.SensorID)
 			resetExisting = true
 			consumedEnrollCode = enrollCode
 			reactivationActor = "bound-reset-code"
@@ -1507,7 +1507,7 @@ func (s *Server) handleSensorRegister(w http.ResponseWriter, r *http.Request) {
 		// transaction. The partial unique index means a racing reset/registration for
 		// the same sensor_id leaves only ONE active token (beta-gate B1a).
 		if err := s.DB.ProvisionSensorTokenWithActor(sensor, token, resetExisting, reactivationActor); err != nil {
-			log.Printf("Sensor %s token provisioning failed: %v", body.SensorID, err)
+			log.Printf("Sensor %q token provisioning failed: %v", body.SensorID, err)
 			switch {
 			case errors.Is(err, store.ErrSensorExists):
 				// A concurrent request created this identity between our check and the tx.
@@ -1539,7 +1539,7 @@ func (s *Server) handleSensorRegister(w http.ResponseWriter, r *http.Request) {
 		}
 	} else if err := s.DB.RefreshSensorWithActiveToken(sensor, presentedToken.TokenID); err != nil {
 		// Metadata refresh only (matching sensor token, no reissue).
-		log.Printf("Sensor %s metadata refresh failed: %v", body.SensorID, err)
+		log.Printf("Sensor %q metadata refresh failed: %v", body.SensorID, err)
 		if errors.Is(err, store.ErrSensorRemoved) || errors.Is(err, store.ErrSensorTokenInactive) {
 			writeJSON(w, http.StatusConflict, map[string]any{
 				"error": "sensor is no longer active; use an admin-minted reset code bound to this sensor_id to reactivate it",
@@ -1551,7 +1551,7 @@ func (s *Server) handleSensorRegister(w http.ResponseWriter, r *http.Request) {
 	}
 	deliveryEpoch, err := s.DB.IssueARPCacheDeliveryEpoch(body.SensorID)
 	if err != nil {
-		log.Printf("Sensor %s delivery-session issue failed: %v", body.SensorID, err)
+		log.Printf("Sensor %q delivery-session issue failed: %v", body.SensorID, err)
 		// Registration/token persistence has already committed. Withholding a
 		// freshly minted raw bearer here would make the credential unrecoverable.
 		// Empty means ARP-cache evidence remains provisional/fail-closed.
@@ -1559,7 +1559,7 @@ func (s *Server) handleSensorRegister(w http.ResponseWriter, r *http.Request) {
 	}
 	response.DeliveryEpoch = deliveryEpoch
 
-	log.Printf("Sensor registered: %s (%s/%s) scanning %s", body.SensorID, body.OS, body.Arch, body.CIDR)
+	log.Printf("Sensor registered: %q (%q/%q) scanning %q", body.SensorID, body.OS, body.Arch, body.CIDR)
 	s.logInfo("sensor", fmt.Sprintf("Sensor registered: %s (%s/%s) scanning %s", body.SensorID, body.OS, body.Arch, body.CIDR))
 	writeJSON(w, http.StatusOK, response)
 }
@@ -1619,7 +1619,7 @@ func (s *Server) handleSensorDevices(w http.ResponseWriter, r *http.Request) {
 		s.DB.TouchSensor(body.SensorID)
 	}
 
-	log.Printf("Sensor %s reported %d devices", body.SensorID, len(body.Hosts))
+	log.Printf("Sensor %q reported %d devices", body.SensorID, len(body.Hosts))
 
 	// Upsert each discovered host, tracking REAL successes and failures.
 	// BUG-3: previously this always reported accepted == len(hosts) and swallowed
@@ -1644,7 +1644,7 @@ func (s *Server) handleSensorDevices(w http.ResponseWriter, r *http.Request) {
 		r.Context(), body.SensorID, upstreamTimes, now, maxTimestampSkew,
 	)
 	if err != nil {
-		log.Printf("Failed to normalize device report timestamps from sensor %s: %v", body.SensorID, err)
+		log.Printf("Failed to normalize device report timestamps from sensor %q: %v", body.SensorID, err)
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "failed to normalize sensor report timestamps"})
 		return
 	}
@@ -1725,7 +1725,7 @@ func (s *Server) handleSensorDevices(w http.ResponseWriter, r *http.Request) {
 		checkedEpochs[epoch] = struct{}{}
 		issued, err := s.DB.HasARPCacheDeliveryEpoch(body.SensorID, epoch)
 		if err != nil {
-			log.Printf("Failed to classify ARP delivery epoch from sensor %s: %v", body.SensorID, err)
+			log.Printf("Failed to classify ARP delivery epoch from sensor %q: %v", body.SensorID, err)
 			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "failed to classify sensor delivery epoch"})
 			return
 		}
@@ -1825,23 +1825,23 @@ func (s *Server) handleSensorDevices(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			failed++
-			log.Printf("Failed to upsert device %s from sensor %s: %v", h.IPAddress, body.SensorID, err)
+			log.Printf("Failed to upsert device %q from sensor %q: %v", h.IPAddress, body.SensorID, err)
 			continue
 		}
 		accepted++
 		if isNew {
 			newCount++
-			log.Printf("New device [%s] via sensor %s: %s (%s)", body.Segment, body.SensorID, h.IPAddress, h.MACAddress)
+			log.Printf("New device [%q] via sensor %q: %q (%q)", body.Segment, body.SensorID, h.IPAddress, h.MACAddress)
 		}
 	}
 
 	if protocolConflicts > 0 {
-		log.Printf("Sensor %s sent %d contradictory immutable ARP cache delivery generations; acknowledged without changing stored identity", body.SensorID, protocolConflicts)
+		log.Printf("Sensor %q sent %d contradictory immutable ARP cache delivery generations; acknowledged without changing stored identity", body.SensorID, protocolConflicts)
 	}
 	if staleReplays > 0 {
-		log.Printf("Sensor %s replayed %d superseded ARP cache delivery generations; acknowledged without creating projections", body.SensorID, staleReplays)
+		log.Printf("Sensor %q replayed %d superseded ARP cache delivery generations; acknowledged without creating projections", body.SensorID, staleReplays)
 	}
-	log.Printf("Sensor %s reported %d hosts (%d accepted, %d failed, %d new, %d protocol conflicts, %d stale replays) from %s", body.SensorID, len(body.Hosts), accepted, failed, newCount, protocolConflicts, staleReplays, body.CIDR)
+	log.Printf("Sensor %q reported %d hosts (%d accepted, %d failed, %d new, %d protocol conflicts, %d stale replays) from %q", body.SensorID, len(body.Hosts), accepted, failed, newCount, protocolConflicts, staleReplays, body.CIDR)
 	s.logInfo("scan", fmt.Sprintf("Sensor %s reported %d hosts (%d accepted, %d failed, %d new, %d protocol conflicts, %d stale replays) from %s [%s]", body.SensorID, len(body.Hosts), accepted, failed, newCount, protocolConflicts, staleReplays, body.CIDR, body.Segment))
 
 	resp := map[string]any{
@@ -1993,13 +1993,13 @@ func (s *Server) handleSetPrimarySensor(w http.ResponseWriter, r *http.Request) 
 		if errors.Is(err, store.ErrSensorNotFound) || errors.Is(err, store.ErrSensorRemoved) {
 			writeJSON(w, http.StatusNotFound, map[string]any{"error": "sensor not found"})
 		} else {
-			log.Printf("Set primary sensor %s failed: %v", sensorID, err)
+			log.Printf("Set primary sensor %q failed: %v", sensorID, err)
 			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "failed to set primary sensor"})
 		}
 		return
 	}
 
-	log.Printf("Primary sensor changed to: %s", sensorID)
+	log.Printf("Primary sensor changed to: %q", sensorID)
 	writeJSON(w, http.StatusOK, map[string]any{"primary": sensorID})
 }
 
@@ -2031,13 +2031,16 @@ func (s *Server) handleDeleteSensor(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusConflict, map[string]any{
 				"error": "cannot remove the primary sensor; make another sensor primary first"})
 		default:
-			log.Printf("Remove sensor %s failed: %v", sensorID, err)
+			log.Printf("Remove sensor %q failed: %v", sensorID, err)
 			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "failed to remove sensor"})
 		}
 		return
 	}
 
-	log.Printf("Sensor removed: %s", sensorID)
+	if s.Enroll != nil {
+		s.Enroll.CancelResets(sensorID)
+	}
+	log.Printf("Sensor removed: %q", sensorID)
 	s.logInfo("sensor", fmt.Sprintf("Sensor removed: %s", sensorID))
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":     "removed",
@@ -2097,13 +2100,16 @@ func (s *Server) handleReplacePrimarySensor(w http.ResponseWriter, r *http.Reque
 		case errors.Is(err, store.ErrReplacePrimaryMismatch):
 			writeJSON(w, http.StatusConflict, map[string]any{"error": "the primary changed; refresh and retry", "code": "primary_changed"})
 		default:
-			log.Printf("Replace primary sensor %s failed: %v", replacementID, err)
+			log.Printf("Replace primary sensor %q failed: %v", replacementID, err)
 			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "failed to replace primary sensor"})
 		}
 		return
 	}
 
-	log.Printf("Primary sensor replaced: %s retired, %s promoted", body.OldPrimaryID, replacementID)
+	if s.Enroll != nil {
+		s.Enroll.CancelResets(body.OldPrimaryID)
+	}
+	log.Printf("Primary sensor replaced: %q retired, %q promoted", body.OldPrimaryID, replacementID)
 	s.logInfo("sensor", fmt.Sprintf("Primary sensor replaced: %s retired, %s promoted", body.OldPrimaryID, replacementID))
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":     "replaced",
@@ -2274,7 +2280,7 @@ func (s *Server) handleSensorDNS(w http.ResponseWriter, r *http.Request) {
 	// Keep sensor last_seen fresh on DNS data (important for long-running collection observability)
 	s.DB.TouchSensor(sensorID)
 
-	log.Printf("Sensor %s sent %d DNS queries", sensorID, len(body.Queries))
+	log.Printf("Sensor %q sent %d DNS queries", sensorID, len(body.Queries))
 
 	if len(body.Queries) == 0 {
 		writeJSON(w, http.StatusOK, map[string]any{"accepted": 0})
